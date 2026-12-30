@@ -16,8 +16,8 @@ android {
     // WebView 全屏布局，那是另一件事，得单独验证，不该顺手带上。
     compileSdk 36
 
-    defaultConfig {
-        applicationId "app.floatphone.shell"
+        defaultConfig {
+        applicationId "app.doremy.floatphone"
         minSdk 26
         targetSdk 34
         // versionCode 必须严格递增，否则 Android 拒绝覆盖安装（表现为「应用未安装」）。
