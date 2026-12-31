@@ -6836,7 +6836,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     </span>
                 </div>
             </header>
-			{!session.isGroup && !offlineMode && (
+			{!session.isGroup && (
     <ListenTogetherPanel
         characterId={resolveSessionCharacterId(session) || ""}
         characterName={character?.name || "TA"}
