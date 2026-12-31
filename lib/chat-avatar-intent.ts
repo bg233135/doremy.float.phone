@@ -56,11 +56,13 @@ function isRecentEnough(image: ChatMessage, reference: ChatMessage): boolean {
  * 自动触发过一次回复、用户才补一句“把刚才那张换成头像”，也允许跨一个回复批次
  * 向前找图，但最多回看 12 条、30 分钟，避免误用旧图。
  */
+
 export function findUserAvatarChangeIntent(
     history: ChatMessage[],
     sessionId: string,
     characterId?: string,
-): { image: ChatMessage; intentText: string } | null {
+): { image: ChatMessage; images: ChatMessage[]; intentText: string } | null {
+
     const sessionMessages = history.filter(message => message.sessionId === sessionId);
     if (sessionMessages.length === 0) return null;
 
@@ -92,40 +94,71 @@ export function findUserAvatarChangeIntent(
 
     const intentText = currentTurn
         .flatMap(message => [message.content, message.mediaData?.label])
+   
         .filter((value): value is string => Boolean(value?.trim()))
         .join("\n");
     const explicitIntent = isAvatarChangeIntent(intentText);
+     
+    let candidates = currentTurn.filter(message =>
+        unresolvedImageForCharacter(message, characterId)
+    );
 
-if (!explicitIntent) {
-    const autonomousImage = [...currentTurn]
-        .reverse()
-        .find(message =>
-            unresolvedImageForCharacter(message, characterId)
+    if (!candidates.length && explicitIntent) {
+        const reference = currentTurn[currentTurn.length - 1];
+        const start = Math.max(
+            0,
+            currentTurnStart - AVATAR_INTENT_LOOKBACK_MESSAGES
         );
 
-    if (!autonomousImage) return null;
+        for (let i = currentTurnStart - 1; i >= start; i--) {
+            const candidate = sessionMessages[i];
 
-    return {
-        image: autonomousImage,
-        intentText: "[角色自主头像候选]",
-    };
-}
-    let image = [...currentTurn].reverse().find(message => unresolvedImageForCharacter(message, characterId));
-    if (!image) {
-        const reference = currentTurn[currentTurn.length - 1];
-        const lookbackStart = Math.max(0, currentTurnStart - AVATAR_INTENT_LOOKBACK_MESSAGES);
-        for (let index = currentTurnStart - 1; index >= lookbackStart; index -= 1) {
-            const candidate = sessionMessages[index];
             if (!unresolvedImageForCharacter(candidate, characterId)) continue;
             if (!isRecentEnough(candidate, reference)) break;
-            image = candidate;
+
+            candidates = [candidate];
             break;
         }
     }
-    if (!image) return null;
 
-    return { image, intentText };
-}
+    const images = candidates.flatMap(message => {
+        const extraRefs = message.mediaType === "image"
+            && Array.isArray(message.mediaData?.imageRefs)
+            ? message.mediaData.imageRefs.filter(
+                (ref): ref is string => typeof ref === "string" && Boolean(ref)
+            )
+            : [];
+
+        const legacyFullRefs =
+            message.mediaData?.imageRefsExcludePrimary !== true &&
+            extraRefs[0] === message.mediaUrl;
+
+        const extras = legacyFullRefs
+            ? extraRefs.slice(1)
+            : extraRefs;
+
+        const refs = message.mediaUrl
+            ? [message.mediaUrl, ...extras]
+            : extras;
+
+        return refs.map(ref => ({
+            ...message,
+            mediaUrl: ref,
+        }));
+    });
+
+    if (!images.length) return null;
+
+    return {
+        image: images[images.length - 1],
+        images,
+        intentText: explicitIntent
+            ? intentText
+            : "[角色自主头像候选]",
+    };
+
+    }
+
 
 /** 用户正则可以清理方括号标签；先占位、执行正则后再恢复头像控制标记。 */
 export function applyWithProtectedAvatarDecisionMarkers(
