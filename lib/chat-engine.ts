@@ -2183,28 +2183,32 @@ if (!session.isGroup && (options?.appId ?? "chat") === "chat") {
     });
 }
 
+
+const collectableImages = findCollectableStickers(session, history);
+
 if (
     !session.isGroup &&
     (options?.appId ?? "chat") === "chat" &&
     config.enableImageRecognition &&
-    findCollectableSticker(session, history)
+    collectableImages.length > 0
 ) {
     llmMessages.push({
         role: "system",
         content: [
-            "你可以自主收藏用户本轮发来的最后一张普通图片或表情包，将其保存为自己的私藏表情包。",
-"普通图片不需要用户提前导入表情库，你可以直接收藏并自主命名。",
-"用户明确赠送或邀请你收藏图片时，可以直接执行收藏指令。",
-            "只有真正喜欢并且以后想使用时才收藏。",
-            "如果决定收藏，请在正常回复末尾输出：[收藏表情包:自定义名称]",
-            "名称简短自然，符合表情画面及实际使用场景。",
-            "收藏是可选行为，不需要每次都收藏。",
-            "看不到实际图片时不要收藏。",
-            "不要解释收藏指令，也不要为了收藏而过度解读表情包。",
-            "不收藏时正常聊天即可。",
+            `用户本轮发送了 ${collectableImages.length} 张可收藏的图片或表情包。`,
+            "图片按照发送顺序从1开始编号。",
+            "你可以自主选择喜欢的任意图片收藏到自己的私藏表情库。",
+            "收藏指令格式：[收藏表情包:图片序号:自定义名称]",
+            "例如：[收藏表情包:1:敬酒][收藏表情包:3:暗中观察]",
+            "可以一次收藏多张，每张图片使用独立指令。",
+            "名称必须与对应图片的实际内容一致。",
+            "只收藏实际看见且能够确认序号的图片。",
+            "收藏是自主行为，不必每次都收藏。",
+            "不要向用户展示或解释控制指令。",
         ].join("\n"),
     });
 }
+
 
 if (!session.isGroup && resolvedAppId === "chat" && toolsEnabled) {
     const recentUserMessages: ChatMessage[] = [];
@@ -2835,37 +2839,45 @@ async function registerShortcutContinuation(
     return true;
 }
 
-function findCollectableSticker(
+
+function findCollectableStickers(
     session: ChatSession,
     history: ChatMessage[],
-): ChatMessage | undefined {
+): ChatMessage[] {
     const messages = history.filter(
         message => message.sessionId === session.id
     );
+
+    const currentTurn: ChatMessage[] = [];
 
     for (let i = messages.length - 1; i >= 0; i--) {
         const message = messages[i];
 
         if (message.role === "assistant") break;
 
-        if (
-    message.role === "user" &&
-    (
-        (message.mediaType === "sticker" &&
-            message.mediaData?.stickerUrl) ||
-        (message.mediaType === "image" &&
-            message.mediaUrl) ||
-        (message.mediaType === "media_file" &&
-            message.mediaData?.fileType === "image" &&
-            message.mediaUrl)
-    )
-) {
-    return message;
-}
+        if (message.role === "user") {
+            currentTurn.unshift(message);
+        }
     }
 
-    return undefined;
+    return expandVisionImageHistoryForPrompt(currentTurn)
+        .filter(message =>
+            (
+                message.mediaType === "sticker" &&
+                Boolean(message.mediaData?.stickerUrl)
+            ) ||
+            (
+                message.mediaType === "image" &&
+                Boolean(message.mediaUrl)
+            ) ||
+            (
+                message.mediaType === "media_file" &&
+                message.mediaData?.fileType === "image" &&
+                Boolean(message.mediaUrl)
+            )
+        );
 }
+
 
 export async function generateChatCompletion(
     session: ChatSession,
@@ -2885,21 +2897,35 @@ export async function generateChatCompletion(
     };
     try {
         
-const stickerCandidate =
-    !session.isGroup && (options?.appId ?? "chat") === "chat"
-        ? findCollectableSticker(session, history)
-        : undefined;
 
-let collectedName = "";
+const stickerCandidates =
+    !session.isGroup && (options?.appId ?? "chat") === "chat"
+        ? findCollectableStickers(session, history)
+        : [];
+
+const collectedStickers = new Map<number, string>();
 
 const cleanStickerCommand = (value: string): string =>
     value.replace(
-        /\[收藏表情包:([^\]\r\n]{1,30})\]/g,
-        (_match, name: string) => {
-            if (!collectedName) collectedName = name.trim();
+        /\[收藏表情包:(?:(\d+):)?([^\]\r\n]{1,30})\]/g,
+        (_match, rawIndex: string | undefined, name: string) => {
+            const index = rawIndex
+                ? Number(rawIndex) - 1
+                : stickerCandidates.length === 1 ? 0 : -1;
+
+            if (
+                Number.isInteger(index) &&
+                index >= 0 &&
+                index < stickerCandidates.length &&
+                name.trim()
+            ) {
+                collectedStickers.set(index, name.trim());
+            }
+
             return "";
         },
     );
+
 
 const wrappedCallbacks: ChatCompletionCallbacks = {
     ...callbacks,
@@ -2923,33 +2949,45 @@ for (const part of result.parts) {
     part.text = cleanStickerCommand(part.text);
 }
 
-if (stickerCandidate && collectedName && !options?.signal?.aborted) {
-    try {
-        const characterId = resolveSessionCharacterId(session);
-        const url =
-    stickerCandidate.mediaType === "sticker"
-        ? stickerCandidate.mediaData?.stickerUrl
-        : stickerCandidate.mediaUrl;
-        if (characterId && url) {
-            const blob = isMediaStoreRef(url)
-                ? (await loadMediaBlob(url))?.blob
-                : url.startsWith("data:image/")
-                    ? dataUrlToBlob(url)
-                    : await fetchRemoteImageBlob(url);
 
-            if (blob) {
-                await collectCharacterSticker(
-                    characterId,
-                    stickerCandidate.id,
-                    collectedName,
-                    blob,
-                );
+if (collectedStickers.size > 0 && !options?.signal?.aborted) {
+    const characterId = resolveSessionCharacterId(session);
+
+    if (characterId) {
+        for (const [index, name] of collectedStickers) {
+            if (options?.signal?.aborted) break;
+
+            const candidate = stickerCandidates[index];
+            if (!candidate) continue;
+
+            const url = candidate.mediaType === "sticker"
+                ? candidate.mediaData?.stickerUrl
+                : candidate.mediaUrl;
+
+            if (!url) continue;
+
+            try {
+                const blob = isMediaStoreRef(url)
+                    ? (await loadMediaBlob(url))?.blob
+                    : url.startsWith("data:image/")
+                        ? dataUrlToBlob(url)
+                        : await fetchRemoteImageBlob(url);
+
+                if (blob) {
+                    await collectCharacterSticker(
+                        characterId,
+                        candidate.id,
+                        name,
+                        blob,
+                    );
+                }
+            } catch (error) {
+                console.warn("[StickerCollection]", error);
             }
         }
-    } catch (error) {
-        console.warn("[StickerCollection]", error);
     }
 }
+
 
         // 所有回复路径（普通工具循环、原生工具调用、快捷续跑）都在这里汇合。
         // 放到公共出口，避免某条路径提前 return 漏掉长期记忆事件计数与自动总结。
