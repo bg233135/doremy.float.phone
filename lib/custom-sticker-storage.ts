@@ -370,3 +370,106 @@ async function compressStickerImage(blob: Blob): Promise<Blob> {
         return blob;
     }
 }
+
+const characterStickerQueue = new Map<string, Promise<void>>();
+let stickerWriteQueue: Promise<void> = Promise.resolve();
+
+export async function collectCharacterSticker(
+    characterId: string,
+    messageId: string,
+    name: string,
+    blob: Blob,
+): Promise<boolean> {
+    if (!characterId || !messageId) return false;
+    if (!blob.type.startsWith("image/")) return false;
+    if (blob.size > 8 * 1024 * 1024) return false;
+    if (checkStickerBlob(blob)) return false;
+
+    const safeName = name
+        .replace(/[\[\]【】:\r\n]/g, "")
+        .trim()
+        .slice(0, 20);
+
+    if (!safeName) return false;
+
+    const packId = `character_collection_${characterId}`;
+    const stickerId = `collected_${messageId}`;
+
+    const task = stickerWriteQueue.then(async () => {
+        let packs = readPacks();
+        let pack = packs.find(p => p.id === packId);
+
+        if (pack?.stickers.some(s => s.id === stickerId)) {
+            return;
+        }
+
+        if ((pack?.stickers.length ?? 0) >= 100) {
+            return;
+        }
+
+        const prepared = isAnimatedImageBlob(blob)
+            ? blob
+            : await compressStickerImage(blob);
+
+        const assetId = await saveThemeAssetFromBlob(
+            prepared,
+            "sticker",
+        );
+
+        packs = readPacks();
+        pack = packs.find(p => p.id === packId);
+
+        if (!pack) {
+            pack = {
+                id: packId,
+                name: "TA的私藏",
+                note: "角色自主收藏的表情包",
+                stickers: [],
+                createdAt: new Date().toISOString(),
+            };
+            packs.push(pack);
+        }
+
+        const existingNames = new Set(
+            loadCustomStickers(characterId).map(s => s.name)
+        );
+
+        let finalName = safeName;
+        let suffix = 2;
+
+        while (existingNames.has(finalName)) {
+            finalName = `${safeName}_${suffix++}`;
+        }
+
+        pack.stickers.push({
+            id: stickerId,
+            name: finalName,
+            assetId,
+        });
+
+        writePacks(packs);
+
+        const assignments = readAssignments();
+        assignments[packId] = [characterId];
+        writeAssignments(assignments);
+    });
+
+    stickerWriteQueue = task.catch(() => {});
+    characterStickerQueue.set(characterId, task);
+
+    try {
+        await task;
+        return Boolean(
+            readPacks()
+                .find(p => p.id === packId)
+                ?.stickers.some(s => s.id === stickerId)
+        );
+    } catch (error) {
+        console.warn("[StickerCollection]", error);
+        return false;
+    } finally {
+        if (characterStickerQueue.get(characterId) === task) {
+            characterStickerQueue.delete(characterId);
+        }
+    }
+}
