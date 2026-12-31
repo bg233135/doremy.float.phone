@@ -573,7 +573,9 @@ export function markChatSessionRead(sessionId: string): void {
 const AVATAR_ACCEPT_RE = /[\[【]\s*接受头像推荐\s*[\]】]/;
 const AVATAR_DECLINE_RE = /[\[【]\s*拒绝头像推荐\s*[\]】]/;
 
-function resolvePendingAvatarRecommendation(message: ChatMessage): void {
+
+async function resolvePendingAvatarRecommendation(message: ChatMessage): Promise<void> {
+
     if (message.role !== "assistant" || !message.rawResponseText) return;
 
     const session = _sessionsCache.find(item => item.id === message.sessionId);
@@ -601,6 +603,48 @@ function resolvePendingAvatarRecommendation(message: ChatMessage): void {
     const declined = explicitDeclined || inferredDecision === "declined";
     if (!accepted && !declined) return;
 
+    
+    if (accepted && recommendation.mediaUrl) {
+        try {
+            let avatar = recommendation.mediaUrl;
+
+            const { isMediaStoreRef, loadMediaBlob } =
+                await import("./media-cache-storage");
+
+            if (isMediaStoreRef(avatar)) {
+                const media = await loadMediaBlob(avatar);
+                if (!media?.blob) return;
+
+                avatar = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(String(reader.result));
+                    reader.onerror = () => reject(reader.error);
+                    reader.readAsDataURL(media.blob);
+                });
+            }
+
+            if (!/^(data:image\/|https?:\/\/)/i.test(avatar)) return;
+
+            const characters = loadCharacters();
+            const index = characters.findIndex(
+                character => character.id === characterId
+            );
+
+            if (index < 0) return;
+
+            characters[index] = {
+                ...characters[index],
+                avatar,
+                updatedAt: new Date().toISOString(),
+            };
+
+            saveCharacters(characters);
+        } catch (error) {
+            console.warn("[AvatarChange]", error);
+            return;
+        }
+    }
+
     recommendation.mediaData = {
         ...recommendation.mediaData,
         avatarRecommendationForCharacterId: characterId,
@@ -608,19 +652,6 @@ function resolvePendingAvatarRecommendation(message: ChatMessage): void {
     };
     dbPutMessage(recommendation);
 
-    if (accepted && recommendation.mediaUrl) {
-        const characters = loadCharacters();
-        const characterId = resolveSessionCharacterId(session);
-        const index = characterId ? characters.findIndex(character => character.id === characterId) : -1;
-        if (index >= 0) {
-            characters[index] = {
-                ...characters[index],
-                avatar: recommendation.mediaUrl,
-                updatedAt: new Date().toISOString(),
-            };
-            saveCharacters(characters);
-        }
-    }
 
     if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("chat-avatar-recommendation-resolved", {
