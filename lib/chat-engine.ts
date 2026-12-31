@@ -1,3 +1,9 @@
+import {
+    getListenTogether,
+    inviteListenTogether,
+    respondListenTogether,
+    endListenTogether,
+} from "./listen-together";
 // lib/chat-engine.ts
 
 import { createSseJsonParser } from "./sse-json";
@@ -2242,7 +2248,31 @@ if (!session.isGroup && resolvedAppId === "chat" && toolsEnabled) {
         });
     }
 }
+if (!session.isGroup && resolvedAppId === "chat") {
+    const together = getListenTogether();
+    const characterId = resolveSessionCharacterId(session);
 
+    const ownSession =
+        together?.characterId === characterId
+            ? together
+            : null;
+
+    llmMessages.push({
+        role: "system",
+        content: [
+            "你拥有与用户一起听歌的能力。",
+            `当前共听状态：${ownSession?.status ?? "无"}`,
+            `邀请发起方：${ownSession?.invitedBy ?? "无"}`,
+            "你可以根据聊天内容和自己的意愿主动邀请用户一起听歌。",
+            "发起邀请时输出：[共听:邀请]",
+            "收到用户的待处理邀请后，可以输出：[共听:接受] 或 [共听:拒绝]",
+            "正在共听时，可以输出：[共听:结束]",
+            "每轮最多执行一个共听动作。",
+            "不要重复邀请，不要假装已经成功开始共听。",
+            "普通聊天不需要输出共听指令。",
+        ].join("\n"),
+    });
+}
     if (avatarChangeIntent) {
         llmMessages.push({
             role: "system",
@@ -2931,12 +2961,23 @@ const cleanStickerCommand = (value: string): string =>
         },
     );
 
+let listenTogetherAction = "";
 
+const cleanListenTogetherCommand = (value: string): string =>
+    value.replace(
+        /\[共听[:：](邀请|接受|拒绝|结束)\]/g,
+        (_match, action: string) => {
+            if (!listenTogetherAction) {
+                listenTogetherAction = action;
+            }
+            return "";
+        }
+    );
 const wrappedCallbacks: ChatCompletionCallbacks = {
     ...callbacks,
     onTextPart: (value, sender, meta) =>
         callbacks?.onTextPart?.(
-            cleanStickerCommand(value),
+            cleanListenTogetherCommand(cleanStickerCommand(value)),
             sender,
             meta,
         ),
@@ -2951,7 +2992,9 @@ const result = await generateChatCompletionCore(
 );
 
 for (const part of result.parts) {
-    part.text = cleanStickerCommand(part.text);
+    part.text = cleanListenTogetherCommand(
+        cleanStickerCommand(part.text)
+    );
 }
 
 
@@ -2993,7 +3036,43 @@ if (collectedStickers.size > 0 && !options?.signal?.aborted) {
     }
 }
 
+if (
+    !session.isGroup &&
+    (options?.appId ?? "chat") === "chat" &&
+    !options?.signal?.aborted &&
+    listenTogetherAction
+) {
+    const characterId = resolveSessionCharacterId(session);
+    const current = getListenTogether();
 
+    if (characterId) {
+        switch (listenTogetherAction) {
+            case "邀请":
+                inviteListenTogether(
+                    characterId,
+                    "character"
+                );
+                break;
+
+            case "接受":
+            case "拒绝":
+                if (current?.characterId === characterId) {
+                    respondListenTogether(
+                        current.id,
+                        "character",
+                        listenTogetherAction === "接受"
+                    );
+                }
+                break;
+
+            case "结束":
+                if (current?.characterId === characterId) {
+                    endListenTogether(current.id);
+                }
+                break;
+        }
+    }
+}
         // 所有回复路径（普通工具循环、原生工具调用、快捷续跑）都在这里汇合。
         // 放到公共出口，避免某条路径提前 return 漏掉长期记忆事件计数与自动总结。
         const memoryCharacterId = resolveSessionCharacterId(session);
