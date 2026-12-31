@@ -4216,21 +4216,67 @@ async function executeMusicPlaylistTracksTool(args: Record<string, unknown>): Pr
     });
 }
 
-async function executeMusicSearchTool(args: Record<string, unknown>): Promise<ToolResult> {
-    const query = cleanToolString(args.query ?? args.keyword ?? args.q, 120);
-    if (!query) return { name: "搜索音乐", success: false, error: "缺少搜索关键词 query" };
+
+async function executeMusicSearchTool(
+    args: Record<string, unknown>,
+): Promise<ToolResult> {
+    const query = cleanToolString(
+        args.query ?? args.keyword ?? args.q,
+        120,
+    );
+
+    if (!query) {
+        return {
+            name: "搜索音乐",
+            success: false,
+            error: "缺少搜索关键词 query",
+        };
+    }
+
     const limit = clampToolInteger(args.limit, 1, 20, 10);
     const results = await unifiedSearch(query);
+
+    const enriched = await Promise.all(
+        results.slice(0, limit).map(async (result, index) => {
+            let lyrics = result.localTrack?.lyrics || "";
+
+            if (
+                index === 0 &&
+                !lyrics &&
+                result.neteaseResult?.id
+            ) {
+                lyrics = await getNeteaseLyrics(
+                    Number(result.neteaseResult.id)
+                ).catch(() => "");
+            }
+
+            const lyricText = lyrics
+                .replace(/\[[^\]]*\]/g, "")
+                .split(/\r?\n/)
+                .map(line => line.trim())
+                .filter(Boolean)
+                .join("\n")
+                .slice(0, 2500);
+
+            return {
+                source: result.source,
+                songId: result.source === "local"
+                    ? result.localTrack?.id
+                    : result.neteaseResult?.id,
+                title: result.title,
+                artist: result.artist,
+                lyrics: lyricText || null,
+            };
+        })
+    );
+
     return musicToolSuccess("搜索音乐", {
         query,
-        results: results.slice(0, limit).map(result => ({
-            source: result.source,
-            songId: result.source === "local" ? result.localTrack?.id : result.neteaseResult?.id,
-            title: result.title,
-            artist: result.artist,
-        })),
+        results: enriched,
+        note: "歌词用于理解分享的歌曲，请结合聊天语境自然回应，不必逐句分析。搜索歌曲不代表正在播放。",
     });
 }
+
 
 // ── 本地音乐工具（壳桥：MediaStore 搜索 + 内置播放器） ─────────────
 
