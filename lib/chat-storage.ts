@@ -570,38 +570,55 @@ export function markChatSessionRead(sessionId: string): void {
     }
 }
 
-const AVATAR_ACCEPT_RE = /[\[【]\s*接受头像推荐\s*[\]】]/;
+
+const AVATAR_ACCEPT_RE = /[\[【]\s*接受头像推荐(?::(\d+))?\s*[\]】]/;
 const AVATAR_DECLINE_RE = /[\[【]\s*拒绝头像推荐\s*[\]】]/;
 
-
 async function resolvePendingAvatarRecommendation(message: ChatMessage): Promise<void> {
-
     if (message.role !== "assistant" || !message.rawResponseText) return;
 
     const session = _sessionsCache.find(item => item.id === message.sessionId);
     if (!session || session.isGroup) return;
+
     const characterId = resolveSessionCharacterId(session);
     if (!characterId) return;
+
+    const intent = findUserAvatarChangeIntent(
+        _messagesCache,
+        message.sessionId,
+        characterId
+    );
+
     const legacyRecommendation = [..._messagesCache].reverse().find(item =>
         item.sessionId === message.sessionId
         && item.role === "user"
         && item.mediaType === "image"
-        && item.mediaData?.avatarRecommendationForCharacterId === resolveSessionCharacterId(session)
+        && item.mediaData?.avatarRecommendationForCharacterId === characterId
         && item.mediaData?.avatarRecommendationStatus === "pending"
-        && Boolean(item.mediaUrl),
+        && Boolean(item.mediaUrl)
     );
-    const recommendation = legacyRecommendation
-        || findUserAvatarChangeIntent(_messagesCache, message.sessionId, characterId)?.image;
+
+    const candidates = intent?.images?.length
+        ? intent.images
+        : legacyRecommendation ? [legacyRecommendation] : [];
+
+    if (!candidates.length) return;
+
+    const match = message.rawResponseText.match(AVATAR_ACCEPT_RE);
+    const declined = AVATAR_DECLINE_RE.test(message.rawResponseText);
+    const accepted = Boolean(match) && !declined;
+
+    if (!accepted && !declined) return;
+
+    const selectedIndex = match?.[1]
+        ? Number(match[1]) - 1
+        : candidates.length === 1 || declined ? 0 : -1;
+
+    if (!Number.isInteger(selectedIndex)) return;
+
+    const recommendation = candidates[selectedIndex];
     if (!recommendation) return;
 
-    const explicitAccepted = AVATAR_ACCEPT_RE.test(message.rawResponseText);
-    const explicitDeclined = AVATAR_DECLINE_RE.test(message.rawResponseText);
-    const inferredDecision = !explicitAccepted && !explicitDeclined
-        ? inferAvatarDecisionFromReply(`${message.rawResponseText}\n${message.content}`)
-        : null;
-    const accepted = explicitAccepted || inferredDecision === "accepted";
-    const declined = explicitDeclined || inferredDecision === "declined";
-    if (!accepted && !declined) return;
 
     
     if (accepted && recommendation.mediaUrl) {
@@ -645,13 +662,20 @@ async function resolvePendingAvatarRecommendation(message: ChatMessage): Promise
         }
     }
 
-    recommendation.mediaData = {
-        ...recommendation.mediaData,
-        avatarRecommendationForCharacterId: characterId,
-        avatarRecommendationStatus: accepted ? "accepted" : "declined",
-    };
-    dbPutMessage(recommendation);
+    
+    const sourceMessage = _messagesCache.find(
+        item => item.id === recommendation.id
+    );
 
+    if (sourceMessage) {
+        sourceMessage.mediaData = {
+            ...sourceMessage.mediaData,
+            avatarRecommendationForCharacterId: characterId,
+            avatarRecommendationStatus: accepted ? "accepted" : "declined",
+        };
+
+        dbPutMessage(sourceMessage);
+    }
 
     if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("chat-avatar-recommendation-resolved", {
