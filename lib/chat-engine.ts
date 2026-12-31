@@ -2192,7 +2192,9 @@ if (
     llmMessages.push({
         role: "system",
         content: [
-            "你可以自主收藏用户本轮发来的最后一张表情包。",
+            "你可以自主收藏用户本轮发来的最后一张普通图片或表情包，将其保存为自己的私藏表情包。",
+"普通图片不需要用户提前导入表情库，你可以直接收藏并自主命名。",
+"用户明确赠送或邀请你收藏图片时，可以直接执行收藏指令。",
             "只有真正喜欢并且以后想使用时才收藏。",
             "如果决定收藏，请在正常回复末尾输出：[收藏表情包:自定义名称]",
             "名称简短自然，符合表情画面及实际使用场景。",
@@ -2847,12 +2849,19 @@ function findCollectableSticker(
         if (message.role === "assistant") break;
 
         if (
-            message.role === "user" &&
-            message.mediaType === "sticker" &&
-            message.mediaData?.stickerUrl
-        ) {
-            return message;
-        }
+    message.role === "user" &&
+    (
+        (message.mediaType === "sticker" &&
+            message.mediaData?.stickerUrl) ||
+        (message.mediaType === "image" &&
+            message.mediaUrl) ||
+        (message.mediaType === "media_file" &&
+            message.mediaData?.fileType === "image" &&
+            message.mediaUrl)
+    )
+) {
+    return message;
+}
     }
 
     return undefined;
@@ -2917,8 +2926,10 @@ for (const part of result.parts) {
 if (stickerCandidate && collectedName && !options?.signal?.aborted) {
     try {
         const characterId = resolveSessionCharacterId(session);
-        const url = stickerCandidate.mediaData?.stickerUrl;
-
+        const url =
+    stickerCandidate.mediaType === "sticker"
+        ? stickerCandidate.mediaData?.stickerUrl
+        : stickerCandidate.mediaUrl;
         if (characterId && url) {
             const blob = isMediaStoreRef(url)
                 ? (await loadMediaBlob(url))?.blob
