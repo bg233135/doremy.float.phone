@@ -2897,29 +2897,53 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   // Allow other components to switch apps via custom event
   const [chatInitSessionId, setChatInitSessionId] = useState<string | null>(null);
   const [activeChatSession, setActiveChatSession] = useState<ChatSession | null>(null);
-  useEffect(() => {
+    useEffect(() => {
     const handleNativeBack = (event: Event) => {
       const custom = event as CustomEvent<{ handled?: boolean }>;
+
+      if (custom.detail?.handled) return;
+
       if (activeApp !== null) {
-        const appBack = { handled: false };
-        window.dispatchEvent(new CustomEvent("floatphone-app-back", { detail: appBack }));
-        if (appBack.handled) {
+        const backEvent = new Event("phone-swipe-back", {
+          cancelable: true,
+        });
+
+        document.dispatchEvent(backEvent);
+
+        if (backEvent.defaultPrevented) {
           if (custom.detail) custom.detail.handled = true;
           return;
         }
+
+        const appBack = { handled: false };
+
+        window.dispatchEvent(
+          new CustomEvent("floatphone-app-back", {
+            detail: appBack,
+            cancelable: true,
+          })
+        );
+
         if (custom.detail) custom.detail.handled = true;
+
+        if (appBack.handled) return;
+
         setActiveApp(null);
         setActiveChatSession(null);
-        setOpenFolderId(null);
+        setChatInitSessionId(null);
         return;
       }
+
       if (openFolderId !== null) {
         if (custom.detail) custom.detail.handled = true;
         setOpenFolderId(null);
       }
     };
+
     window.addEventListener("floatphone-native-back", handleNativeBack);
-    return () => window.removeEventListener("floatphone-native-back", handleNativeBack);
+
+    return () =>
+      window.removeEventListener("floatphone-native-back", handleNativeBack);
   }, [activeApp, openFolderId]);
   const [customAppLaunchContext, setCustomAppLaunchContext] = useState<CustomAppLaunchState | null>(null);
   const [backgroundCustomApps, setBackgroundCustomApps] = useState<BackgroundCustomApp[]>([]);
