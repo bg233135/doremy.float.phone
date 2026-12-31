@@ -8,9 +8,12 @@ export type ParseStateResult = {
 };
 
 /** Rich media tag names that should NOT be treated as state values */
+
 const RICH_MEDIA_NAMES = new Set([
     "红包", "转账", "照片", "位置", "表情包", "引用", "语音", "音乐",
+    "接受头像推荐", "拒绝头像推荐", "收藏表情包",
 ]);
+
 
 /**
  * Extract [名称:数值] tags from text.
@@ -53,15 +56,23 @@ export function mergeStateValues(
     previous: StateValue[],
     current: StateValue[],
 ): StateValue[] {
-    if (current.length === 0) return previous;
 
     const resultMap = new Map<string, number>();
+
     for (const sv of previous) {
-        resultMap.set(sv.name, sv.value);
-    }
-    for (const sv of current) {
-        resultMap.set(sv.name, sv.value);
+        if (!RICH_MEDIA_NAMES.has(sv.name.trim())) {
+            resultMap.set(sv.name, sv.value);
+        }
     }
 
-    return Array.from(resultMap.entries()).map(([name, value]) => ({ name, value }));
+    for (const sv of current) {
+        if (!RICH_MEDIA_NAMES.has(sv.name.trim())) {
+            resultMap.set(sv.name, sv.value);
+        }
+    }
+
+    return Array.from(resultMap.entries()).map(
+        ([name, value]) => ({ name, value })
+    );
+
 }
