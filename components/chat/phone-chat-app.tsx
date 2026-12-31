@@ -43,6 +43,39 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
     const [dbReady, setDbReady] = useState(false);
     const [hideTabBar, setHideTabBar] = useState(false);
 
+    useEffect(() => {
+        const handleBack = (event: Event) => {
+            const detail = (event as CustomEvent<{
+                handled?: boolean;
+            }>).detail;
+
+            if (event.defaultPrevented || detail?.handled) return;
+
+            if (showHistorySearch) {
+                setShowHistorySearch(false);
+            } else if (activeSession) {
+                setActiveSession(null);
+            } else if (activeMascot) {
+                setActiveMascot(false);
+            } else if (activeTab !== "messages") {
+                setActiveTab("messages");
+            } else {
+                return;
+            }
+
+            if (detail) detail.handled = true;
+            event.preventDefault();
+        };
+
+        window.addEventListener("floatphone-app-back", handleBack);
+        document.addEventListener("phone-swipe-back", handleBack);
+
+        return () => {
+            window.removeEventListener("floatphone-app-back", handleBack);
+            document.removeEventListener("phone-swipe-back", handleBack);
+        };
+    }, [showHistorySearch, activeSession, activeMascot, activeTab]);
+
     // Hydrate IndexedDB → in-memory caches on mount
     useEffect(() => {
         hydrateChatStorage().then(() => {
