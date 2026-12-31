@@ -7,7 +7,9 @@ const AVATAR_INTENT_PATTERNS = [
     /(?:这张|这个|它).{0,8}(?:适合|很配).{0,6}(?:你).{0,6}(?:头像|头图)/i,
 ];
 
-const AVATAR_DECISION_RE = /[\[【]\s*(?:接受|拒绝)头像推荐\s*[\]】]/g;
+
+const AVATAR_DECISION_RE = /[\[【]\s*(?:接受|拒绝)头像推荐(?::\d+)?\s*[\]】]/g;
+
 const AVATAR_DECISION_PLACEHOLDER_PREFIX = "\uE10Aai_phone_avatar_decision_";
 const AVATAR_DECISION_PLACEHOLDER_SUFFIX = "_\uE10B";
 const AVATAR_INTENT_LOOKBACK_MESSAGES = 12;
