@@ -2572,29 +2572,161 @@ function MediaFileBubble({
     );
 }
 
-function MusicShareBubble({ msg, onPlay }: { msg: ChatMessage; onPlay?: (title: string, artist?: string) => void }) {
+
+const musicCardCache = new Map<
+    string,
+    Promise<{ cover: string; artist: string }>
+>();
+
+function MusicShareBubble({
+    msg,
+    onPlay,
+}: {
+    msg: ChatMessage;
+    onPlay?: (title: string, artist?: string) => void;
+}) {
     const title = msg.mediaData?.musicTitle || "未知歌曲";
-    const artist = msg.mediaData?.musicArtist || "";
+    const originalArtist = msg.mediaData?.musicArtist || "";
+
+    const [cover, setCover] = useState("");
+    const [artist, setArtist] = useState(originalArtist);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        setCover("");
+        setArtist(originalArtist);
+
+        if (title === "未知歌曲") return;
+
+        const key = `${title}|${originalArtist}`.toLowerCase();
+
+        let task = musicCardCache.get(key);
+
+        if (!task) {
+            task = (async () => {
+                const {
+                    unifiedSearch,
+                    getNeteaseSongDetail,
+                } = await import("@/lib/music-service");
+
+                const results = await unifiedSearch(title);
+
+                const match = results.find(item =>
+                    item.title.trim().toLowerCase() ===
+                        title.trim().toLowerCase() &&
+                    (!originalArtist ||
+                        item.artist.toLowerCase().includes(
+                            originalArtist.toLowerCase()
+                        ))
+                );
+
+                if (!match) {
+                    return { cover: "", artist: originalArtist };
+                }
+
+                let image =
+                    match.localTrack?.coverUrl ||
+                    match.neteaseResult?.coverUrl ||
+                    "";
+
+                if (!image && match.neteaseResult?.id) {
+                    const detail = await getNeteaseSongDetail(
+                        match.neteaseResult.id
+                    );
+
+                    image = detail?.coverUrl || "";
+                }
+
+                return {
+                    cover: image,
+                    artist: match.artist || originalArtist,
+                };
+            })().catch(() => ({
+                cover: "",
+                artist: originalArtist,
+            }));
+
+            if (musicCardCache.size >= 100) {
+                musicCardCache.clear();
+            }
+
+            musicCardCache.set(key, task);
+        }
+
+        task.then(info => {
+            if (!cancelled) {
+                setCover(info.cover);
+                setArtist(info.artist);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [title, originalArtist]);
+
     return (
         <div
             className="chat-music-share-card"
             style={{ cursor: "pointer" }}
-            onClick={(e) => { e.stopPropagation(); onPlay?.(title, artist || undefined); }}
+            onClick={(e) => {
+                e.stopPropagation();
+                onPlay?.(title, artist || undefined);
+            }}
         >
             <div className="chat-music-share-body">
-                <div className="chat-music-share-cover">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-music-accent, #7c9a92)" strokeWidth="1.2">
-                        <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-                    </svg>
+                <div
+                    className="chat-music-share-cover"
+                    style={{
+                        overflow: "hidden",
+                        borderRadius: "10px",
+                        flexShrink: 0,
+                    }}
+                >
+                    {cover ? (
+                        <img
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            onError={() => setCover("")}
+                            style={{
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "cover",
+                            }}
+                        />
+                    ) : (
+                        <svg
+                            width="22"
+                            height="22"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="var(--c-music-accent, #7c9a92)"
+                            strokeWidth="1.2"
+                        >
+                            <path d="M9 18V5l12-2v13" />
+                            <circle cx="6" cy="18" r="3" />
+                            <circle cx="18" cy="16" r="3" />
+                        </svg>
+                    )}
                 </div>
+
                 <div className="chat-music-share-info">
-                    <div className="chat-music-share-title">{title}</div>
-                    {artist && <div className="chat-music-share-artist">{artist}</div>}
+                    <div className="chat-music-share-title">
+                        {title}
+                    </div>
+
+                    {artist && (
+                        <div className="chat-music-share-artist">
+                            {artist}
+                        </div>
+                    )}
                 </div>
             </div>
+
             <div className="chat-music-share-footer">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
-                <span>音乐</span>
+                <span>♫ 音乐 · 点击播放</span>
             </div>
         </div>
     );
