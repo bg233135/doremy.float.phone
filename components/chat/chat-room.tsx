@@ -6815,7 +6815,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 <div className="page-header-safe-area" />
                 <div className="page-header-content">
                     <button className="page-back-btn" type="button" onClick={onBack} aria-label="返回">
-                        <ChevronLeft size={24} strokeWidth={1.5} />
+                        <span style={{ color: "red" }}>TEST</span>
                     </button>
                     <span className="page-title" style={{ position: 'relative' }}>
                         {offlineMode ? "线下 · " : ""}
