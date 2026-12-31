@@ -73,7 +73,15 @@ export default function ListenTogetherPanel({
     .join(":");
 
   return (
-    <div className="chat-room-main-pane">
+    <div
+  style={{
+    display: "block",
+    flexShrink: 0,
+    position: "relative",
+    zIndex: 25,
+    width: "100%",
+  }}
+>
       <div
         style={{
           margin: "4px 12px 8px",
