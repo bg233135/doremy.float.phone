@@ -238,6 +238,47 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
         }
     };
 
+    useEffect(() => {
+        const handleNavigationBack = (event: Event) => {
+            const detail = (event as CustomEvent<{
+                handled?: boolean;
+            }>).detail;
+
+            if (event.defaultPrevented || detail?.handled) return;
+
+            if (pwdModalOpen) {
+                closePwdModal();
+            } else if (confirmLogout) {
+                setConfirmLogout(false);
+            } else if (accountSheetOpen) {
+                setAccountSheetOpen(false);
+            } else if (floatingDockSheetOpen) {
+                setFloatingDockSheetOpen(false);
+            } else {
+                handleBack();
+            }
+
+            if (detail) detail.handled = true;
+            event.preventDefault();
+        };
+
+        window.addEventListener("floatphone-app-back", handleNavigationBack);
+        document.addEventListener("phone-swipe-back", handleNavigationBack);
+
+        return () => {
+            window.removeEventListener("floatphone-app-back", handleNavigationBack);
+            document.removeEventListener("phone-swipe-back", handleNavigationBack);
+        };
+    }, [
+        currentPage,
+        overrideBack,
+        pwdModalOpen,
+        confirmLogout,
+        accountSheetOpen,
+        floatingDockSheetOpen,
+        onClose,
+           pwdBusy, ]);
+
     const makeCardItem = (item: typeof SETTINGS_MENU[number]): CardItem => ({
         id: item.id,
         icon: item.icon,
