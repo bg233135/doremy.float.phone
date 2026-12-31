@@ -4070,7 +4070,6 @@ function getMusicBridgeResult(toolName: string) {
     return { result: null, bridge };
 }
 
-function 
 const musicLyricsCache = new Map<
     string,
     { lyrics: string; savedAt: number }
