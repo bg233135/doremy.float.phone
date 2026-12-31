@@ -92,8 +92,22 @@ export function findUserAvatarChangeIntent(
         .flatMap(message => [message.content, message.mediaData?.label])
         .filter((value): value is string => Boolean(value?.trim()))
         .join("\n");
-    if (!isAvatarChangeIntent(intentText)) return null;
+    const explicitIntent = isAvatarChangeIntent(intentText);
 
+if (!explicitIntent) {
+    const autonomousImage = [...currentTurn]
+        .reverse()
+        .find(message =>
+            unresolvedImageForCharacter(message, characterId)
+        );
+
+    if (!autonomousImage) return null;
+
+    return {
+        image: autonomousImage,
+        intentText: "[角色自主头像候选]",
+    };
+}
     let image = [...currentTurn].reverse().find(message => unresolvedImageForCharacter(message, characterId));
     if (!image) {
         const reference = currentTurn[currentTurn.length - 1];
