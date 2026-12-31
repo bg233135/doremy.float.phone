@@ -2160,6 +2160,23 @@ export async function buildChatPromptMessages(
             });
         }
     }
+    
+if (!session.isGroup && (options?.appId ?? "chat") === "chat") {
+    llmMessages.push({
+        role: "system",
+        content: [
+            "表情包是日常聊天中的非语言表达。",
+            "表情包名称只是索引，不代表用户的真实意图。",
+            "能够看到图片时，优先结合实际画面与聊天语境理解。",
+            "无法看到图片时，不要根据名称编造画面细节。",
+            "不要过度解读表情包，不要擅自推测用户的心理状态。",
+            "搞笑表情可以自然接梗，撒娇表情可以自然互动。",
+            "不必逐张描述画面，也不必分析构图、象征或隐喻。",
+            "像真实聊天一样回应，保持角色自身的性格和表达习惯。",
+        ].join("\n"),
+    });
+}
+
     if (avatarChangeIntent) {
         llmMessages.push({
             role: "system",
