@@ -73,13 +73,16 @@ export default function ListenTogetherPanel({
     .join(":");
 
   return (
-    <div
+<div
   style={{
-    display: "block",
-    flexShrink: 0,
-    position: "relative",
-    zIndex: 25,
-    width: "100%",
+    position: "absolute",
+    top: "120px",
+    left: "12px",
+    right: "12px",
+    zIndex: 9999,
+    background: "#ffffff",
+    color: "#222222",
+    border: "2px solid red",
   }}
 >
       <div
