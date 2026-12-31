@@ -1237,10 +1237,14 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
             const artist = d?.musicArtist ? `-${d.musicArtist}` : "";
             return `[音乐:${d?.musicTitle ?? d?.label ?? "未知歌曲"}${artist}]`;
         }
-        case "music_share": {
-            const mTitle = d?.musicTitle || "未知歌曲";
-            return `[音乐分享:${mTitle}]`;
-        }
+        
+case "music_share": {
+    const mTitle = d?.musicTitle || "未知歌曲";
+    const artist = d?.musicArtist || "未知歌手";
+
+    return `[音乐分享:歌曲《${mTitle}》，歌手：${artist}。这是一张歌曲分享卡片，不代表歌曲正在播放。]`;
+}
+
         case "xiaohongshu_note_share":
             return formatXiaohongshuShareForPrompt({
                 author: d?.xiaohongshuAuthor,
