@@ -77,7 +77,13 @@ import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./t
 import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, resolveToolCallDisplayName } from "./tool-executor";
 import type { ToolCall, ToolResult } from "./tool-executor";
-import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
+
+import {
+    getCustomStickerNames,
+    getCustomStickerExample,
+    collectCharacterSticker,
+} from "./custom-sticker-storage";
+
 import { formatCustomAppChatDirectivesForPrompt } from "./custom-app-chat-directives";
 import { loadAllTracks } from "./music-storage";
 import { getActiveAppTags } from "./content-tag-utils";
@@ -2177,6 +2183,27 @@ if (!session.isGroup && (options?.appId ?? "chat") === "chat") {
     });
 }
 
+if (
+    !session.isGroup &&
+    (options?.appId ?? "chat") === "chat" &&
+    config.enableImageRecognition &&
+    findCollectableSticker(session, history)
+) {
+    llmMessages.push({
+        role: "system",
+        content: [
+            "你可以自主收藏用户本轮发来的最后一张表情包。",
+            "只有真正喜欢并且以后想使用时才收藏。",
+            "如果决定收藏，请在正常回复末尾输出：[收藏表情包:自定义名称]",
+            "名称简短自然，符合表情画面及实际使用场景。",
+            "收藏是可选行为，不需要每次都收藏。",
+            "看不到实际图片时不要收藏。",
+            "不要解释收藏指令，也不要为了收藏而过度解读表情包。",
+            "不收藏时正常聊天即可。",
+        ].join("\n"),
+    });
+}
+
     if (avatarChangeIntent) {
         llmMessages.push({
             role: "system",
@@ -2773,6 +2800,31 @@ async function registerShortcutContinuation(
     return true;
 }
 
+function findCollectableSticker(
+    session: ChatSession,
+    history: ChatMessage[],
+): ChatMessage | undefined {
+    const messages = history.filter(
+        message => message.sessionId === session.id
+    );
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+        const message = messages[i];
+
+        if (message.role === "assistant") break;
+
+        if (
+            message.role === "user" &&
+            message.mediaType === "sticker" &&
+            message.mediaData?.stickerUrl
+        ) {
+            return message;
+        }
+    }
+
+    return undefined;
+}
+
 export async function generateChatCompletion(
     session: ChatSession,
     history: ChatMessage[],
@@ -2790,7 +2842,71 @@ export async function generateChatCompletion(
         shortcutCancelled: false,
     };
     try {
-        const result = await generateChatCompletionCore(session, history, options, callbacks, bailoutRef);
+        
+const stickerCandidate =
+    !session.isGroup && (options?.appId ?? "chat") === "chat"
+        ? findCollectableSticker(session, history)
+        : undefined;
+
+let collectedName = "";
+
+const cleanStickerCommand = (value: string): string =>
+    value.replace(
+        /\[收藏表情包:([^\]\r\n]{1,30})\]/g,
+        (_match, name: string) => {
+            if (!collectedName) collectedName = name.trim();
+            return "";
+        },
+    );
+
+const wrappedCallbacks: ChatCompletionCallbacks = {
+    ...callbacks,
+    onTextPart: (value, sender, meta) =>
+        callbacks?.onTextPart?.(
+            cleanStickerCommand(value),
+            sender,
+            meta,
+        ),
+};
+
+const result = await generateChatCompletionCore(
+    session,
+    history,
+    options,
+    wrappedCallbacks,
+    bailoutRef,
+);
+
+for (const part of result.parts) {
+    part.text = cleanStickerCommand(part.text);
+}
+
+if (stickerCandidate && collectedName && !options?.signal?.aborted) {
+    try {
+        const characterId = resolveSessionCharacterId(session);
+        const url = stickerCandidate.mediaData?.stickerUrl;
+
+        if (characterId && url) {
+            const blob = isMediaStoreRef(url)
+                ? (await loadMediaBlob(url))?.blob
+                : url.startsWith("data:image/")
+                    ? dataUrlToBlob(url)
+                    : await fetchRemoteImageBlob(url);
+
+            if (blob) {
+                await collectCharacterSticker(
+                    characterId,
+                    stickerCandidate.id,
+                    collectedName,
+                    blob,
+                );
+            }
+        }
+    } catch (error) {
+        console.warn("[StickerCollection]", error);
+    }
+}
+
         // 所有回复路径（普通工具循环、原生工具调用、快捷续跑）都在这里汇合。
         // 放到公共出口，避免某条路径提前 return 漏掉长期记忆事件计数与自动总结。
         const memoryCharacterId = resolveSessionCharacterId(session);
