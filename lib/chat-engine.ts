@@ -2204,6 +2204,39 @@ if (
     });
 }
 
+if (!session.isGroup && resolvedAppId === "chat" && toolsEnabled) {
+    const recentUserMessages: ChatMessage[] = [];
+
+    for (let i = history.length - 1; i >= 0; i--) {
+        const message = history[i];
+
+        if (message.role === "assistant") break;
+
+        if (message.role === "user") {
+            recentUserMessages.push(message);
+        }
+    }
+
+    if (recentUserMessages.some(message =>
+        message.mediaType === "music_share" ||
+        message.mediaType === "music"
+    )) {
+        llmMessages.push({
+            role: "system",
+            content: [
+                "用户本轮分享了歌曲。",
+                "如果需要了解歌曲内容，可以使用搜索音乐工具，结合歌名和歌手查询歌词。",
+                "确认搜索结果与分享歌曲一致，不要混淆同名歌曲。",
+                "结合歌词、歌曲信息和当前聊天语境自然回应。",
+                "不要过度分析歌词，也不要擅自推测用户的心理状态。",
+                "不要假装听到了旋律或人声。",
+                "用户分享歌曲不代表要求播放，不要擅自切歌。",
+                "如果查询不到歌词，坦诚说明，不要编造。",
+            ].join("\n"),
+        });
+    }
+}
+
     if (avatarChangeIntent) {
         llmMessages.push({
             role: "system",
