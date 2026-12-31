@@ -4070,20 +4070,109 @@ function getMusicBridgeResult(toolName: string) {
     return { result: null, bridge };
 }
 
-function executeMusicStatusTool(toolName: string): ToolResult {
+function 
+const musicLyricsCache = new Map<
+    string,
+    { lyrics: string; savedAt: number }
+>();
+
+async function executeMusicStatusTool(
+    toolName: string,
+): Promise<ToolResult> {
     const { result, bridge } = getMusicBridgeResult(toolName);
     if (result || !bridge) return result!;
-    const state = bridge.getState();
+
+    let state = bridge.getState();
+    const track = state.currentTrack;
+    let lyrics = track?.lyrics || "";
+
+    if (track && !lyrics && track.id.startsWith("netease_")) {
+        const cached = musicLyricsCache.get(track.id);
+
+        if (cached && Date.now() - cached.savedAt < 3600000) {
+            lyrics = cached.lyrics;
+        } else {
+            const songId = Number(track.id.replace("netease_", ""));
+
+            if (Number.isFinite(songId) && songId > 0) {
+                lyrics = await getNeteaseLyrics(songId)
+                    .catch(() => "");
+
+                if (lyrics) {
+                    if (musicLyricsCache.size >= 50) {
+                        musicLyricsCache.clear();
+                    }
+
+                    musicLyricsCache.set(track.id, {
+                        lyrics,
+                        savedAt: Date.now(),
+                    });
+                }
+            }
+        }
+    }
+
+    state = bridge.getState();
+
+    if (state.currentTrack?.id !== track?.id) {
+        lyrics = state.currentTrack?.lyrics || "";
+    }
+
+    const position = state.currentTime || 0;
+    const lines: { time: number; text: string }[] = [];
+
+    for (const line of lyrics.split(/\r?\n/)) {
+        const matches = [
+            ...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g),
+        ];
+
+        const content = line
+            .replace(/\[[^\]]*\]/g, "")
+            .trim();
+
+        if (!content) continue;
+
+        for (const match of matches) {
+            lines.push({
+                time: Number(match[1]) * 60 + Number(match[2]),
+                text: content,
+            });
+        }
+    }
+
+    lines.sort((a, b) => a.time - b.time);
+
+    let index = -1;
+
+    for (let i = 0; i < lines.length; i++) {
+        if (lines[i].time <= position) {
+            index = i;
+        } else {
+            break;
+        }
+    }
+
     return musicToolSuccess(toolName, {
-        currentTrack: state.currentTrack ? formatMusicTrackForTool(state.currentTrack) : null,
+        currentTrack: state.currentTrack
+            ? formatMusicTrackForTool(state.currentTrack)
+            : null,
         isPlaying: state.isPlaying,
         playMode: state.playMode,
-        currentTime: Math.round(state.currentTime),
+        currentTime: Math.round(position),
         duration: Math.round(state.duration),
+        lyricsAvailable: Boolean(lyrics),
+        syncedLyrics: lines.length > 0,
+        previousLyric: lines[index - 1]?.text || null,
+        currentLyric: lines[index]?.text || null,
+        nextLyric: lines[index + 1]?.text || null,
+        lyricsNote: lines.length > 0
+            ? "歌词根据当前播放进度匹配，并非实际音频识别。"
+            : "暂无可同步的时间轴歌词。",
         queue: state.queue.slice(0, 30).map(formatMusicTrackForTool),
         queueCount: state.queue.length,
     });
 }
+
 
 async function executeMusicOverviewTool(args: Record<string, unknown>): Promise<ToolResult> {
     const playlistLimit = clampToolInteger(args.playlistLimit ?? args.playlist_limit, 1, 30, 12);
