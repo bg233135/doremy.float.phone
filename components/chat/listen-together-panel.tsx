@@ -67,7 +67,23 @@ export default function ListenTogetherPanel({
       window.removeEventListener(LISTEN_TOGETHER_EVENT, refresh);
     };
   }, []);
+useEffect(() => {
+  const handler = () => {
+    setExpanded(true);
+  };
 
+  window.addEventListener(
+    "open-listen-together-panel",
+    handler
+  );
+
+  return () => {
+    window.removeEventListener(
+      "open-listen-together-panel",
+      handler
+    );
+  };
+}, []);
   useEffect(() => {
     let cancelled = false;
 
