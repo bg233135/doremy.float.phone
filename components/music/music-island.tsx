@@ -8,7 +8,11 @@ import {
   Repeat1, Shuffle, ListMusic,
   ChevronUp, Headphones, MessageCircle
 } from "lucide-react";
-
+import IslandListenTogether from "./island-listen-together";
+import {
+  getListenTogether,
+  LISTEN_TOGETHER_EVENT,
+} from "@/lib/listen-together";
 import { useMusicPlayerOptional } from "@/lib/music-context";
 import { loadAllTracks, toggleLike } from "@/lib/music-storage";
 import {
@@ -33,6 +37,40 @@ export default function MusicIsland({
   const player = useMusicPlayerOptional();
   const [expanded, setExpanded] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
+    const [showListenTogether, setShowListenTogether] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => {
+      const session = getListenTogether();
+
+      if (
+        session?.status === "pending" &&
+        session.invitedBy === "character"
+      ) {
+        setExpanded(true);
+        setShowListenTogether(true);
+        setShowQueue(false);
+      }
+
+      if (session?.status === "active") {
+        setShowListenTogether(true);
+      }
+    };
+
+    refresh();
+
+    window.addEventListener(
+      LISTEN_TOGETHER_EVENT,
+      refresh
+    );
+
+    return () => {
+      window.removeEventListener(
+        LISTEN_TOGETHER_EVENT,
+        refresh
+      );
+    };
+  }, []);
   const [liked, setLiked] = useState(false);
   const [canLike, setCanLike] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
@@ -215,6 +253,12 @@ const openMusic = () => {
 
       {expanded && (
         <div className="island-panel">
+                    {showListenTogether && (
+            <IslandListenTogether
+              onClose={() => setShowListenTogether(false)}
+              onOpenMusic={openLibrary}
+            />
+          )}
           <div className="island-track">
             <button
               type="button"
@@ -432,10 +476,9 @@ const openMusic = () => {
       setExpanded(false);
       setShowQueue(false);
       window.dispatchEvent(new CustomEvent("open-mini-chat"));
-    }},{ label: "一起听", icon: Headphones, action: () => {
-      setExpanded(false);
+        }},{ label: "一起听", icon: Headphones, action: () => {
       setShowQueue(false);
-      window.dispatchEvent(new CustomEvent("open-listen-together"));
+      setShowListenTogether(v => !v);
     }}
   ].map(item => (
     <button
