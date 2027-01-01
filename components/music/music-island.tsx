@@ -11,7 +11,15 @@ import {
 
 import { useMusicPlayerOptional } from "@/lib/music-context";
 import { loadAllTracks, toggleLike } from "@/lib/music-storage";
-
+import {
+  getUserPlaylists,
+  addTracksToPlaylist,
+  removeTracksFromPlaylist,
+  recordTrackPlaylist,
+  removeTrackPlaylistRecord,
+  getTrackPlaylistId,
+  type NeteasePlaylist,
+} from "@/lib/music-service";
 function formatTime(value: number) {
   const s = Math.max(0, Math.floor(value || 0));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -34,7 +42,24 @@ export default function MusicIsland({
   const duration = player?.duration || 0;
   const currentTime = player?.currentTime || 0;
   const mode = player?.playMode || "sequence";
+const neteaseId = trackId?.startsWith("netease_")
+  ? Number(trackId.slice(8))
+  : 0;
 
+const [showPlaylists, setShowPlaylists] = useState(false);
+const [playlists, setPlaylists] = useState<NeteasePlaylist[]>([]);
+const [likeMessage, setLikeMessage] = useState("");
+
+useEffect(() => {
+  setShowPlaylists(false);
+  setLikeMessage("");
+}, [trackId]);
+
+useEffect(() => {
+  if (neteaseId && expanded) {
+    setLiked(!!getTrackPlaylistId(neteaseId));
+  }
+}, [neteaseId, expanded]);
   useEffect(() => {
     let cancelled = false;
 
@@ -43,9 +68,13 @@ export default function MusicIsland({
       const saved = tracks.find(t => t.id === trackId);
 
       if (!cancelled) {
-        setLiked(!!saved?.liked);
-        setCanLike(!!saved);
-      }
+  setLiked(
+    trackId?.startsWith("netease_")
+      ? !!getTrackPlaylistId(Number(trackId.slice(8)))
+      : !!saved?.liked
+  );
+  setCanLike(!!saved);
+}
     };
 
     setLiked(false);
@@ -81,17 +110,45 @@ export default function MusicIsland({
   };
 
   const handleLike = async () => {
-    if (!trackId || !canLike || likeBusy) return;
-    setLikeBusy(true);
+  if (!trackId || likeBusy) return;
 
-    try {
-      await toggleLike(trackId);
-    } catch (error) {
-      console.warn("[MusicIsland] Like failed", error);
-    } finally {
-      setLikeBusy(false);
+  setLikeBusy(true);
+  setLikeMessage("");
+
+  try {
+    if (neteaseId) {
+      const pid = getTrackPlaylistId(neteaseId);
+
+      if (pid) {
+        const result = await removeTracksFromPlaylist(
+          pid, [neteaseId]
+        );
+
+        if (result.ok) {
+          removeTrackPlaylistRecord(neteaseId);
+          setLiked(false);
+        }
+
+        setLikeMessage(result.message);
+      } else {
+        const list = await getUserPlaylists();
+        setPlaylists(list);
+        setShowPlaylists(list.length > 0);
+
+        if (!list.length) {
+          setLikeMessage("未获取到歌单，请检查网易云登录");
+        }
+      }
+    } else if (canLike) {
+      const result = await toggleLike(trackId);
+      setLiked(result);
     }
-  };
+  } catch {
+    setLikeMessage("收藏操作失败");
+  } finally {
+    setLikeBusy(false);
+  }
+};
 
   const openLibrary = () => {
   setExpanded(false);
@@ -132,31 +189,28 @@ const openMusic = () => {
         }}
       >
         {track ? (
-          <>
-            {track.coverUrl ? (
-              <img
-                src={track.coverUrl}
-                className="island-cover"
-                alt=""
-              />
-            ) : <Music2 size={19} />}
-
-            <span className="island-wave">
-              {[0, 1, 2, 3, 4].map(i => (
-                <i
-                  key={i}
-                  style={{
-                    animationDelay: `${i * 0.13}s`,
-                    animationPlayState: player?.isPlaying
-                      ? "running" : "paused",
-                  }}
-                />
-              ))}
-            </span>
-          </>
-        ) : (
-          <span className="island-idle" />
-        )}
+  <>
+    {track.coverUrl ? (
+      <img src={track.coverUrl} className="island-cover" alt="" />
+    ) : (
+      <Music2 size={20} />
+    )}
+    <span className="island-wave">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <i
+          key={i}
+          style={{
+            animationDelay: `${i * 0.13}s`,
+            animationPlayState: player?.isPlaying
+              ? "running" : "paused",
+          }}
+        />
+      ))}
+    </span>
+  </>
+) : (
+  <span className="island-idle" />
+)}
       </button>
 
       {expanded && (
@@ -190,23 +244,77 @@ const openMusic = () => {
             </button>
 
             {track && (
-              <button
-                type="button"
-                className="island-heart"
-                aria-label={liked ? "取消收藏" : "收藏歌曲"}
-                disabled={!canLike || likeBusy}
-                title={!canLike ? "请先将歌曲加入音乐库" : undefined}
-                onClick={() => void handleLike()}
-              >
-                <Heart
-                  size={23}
-                  fill={liked ? "#ff5268" : "none"}
-                  color={liked ? "#ff5268" : "currentColor"}
-                />
-              </button>
+  <button
+  type="button"
+  className="island-heart"
+  aria-label={liked ? "取消收藏" : "收藏歌曲"}
+  disabled={(!canLike && !neteaseId) || likeBusy}
+  title="收藏歌曲"
+  onClick={() => void handleLike()}
+>
+  <Heart
+    size={23}
+    fill={liked ? "#ff5268" : "none"}
+    color={liked ? "#ff5268" : "currentColor"}
+  />
+</button>
             )}
           </div>
+{showPlaylists && (
+  <div className="island-queue">
+    <div className="island-queue-title">
+      收藏到歌单
+      <button
+        type="button"
+        onClick={() => setShowPlaylists(false)}
+        style={{ float: "right", color: "#aaa" }}
+      >
+        关闭
+      </button>
+    </div>
 
+    {playlists.map(p => (
+      <button
+        key={p.id}
+        type="button"
+        className="island-queue-item"
+        disabled={likeBusy}
+        onClick={async () => {
+          if (!neteaseId) return;
+          setLikeBusy(true);
+          try {
+            const result = await addTracksToPlaylist(
+              p.id, [neteaseId]
+            );
+            if (result.ok) {
+              recordTrackPlaylist(neteaseId, p.id);
+              setLiked(true);
+              setShowPlaylists(false);
+            }
+            setLikeMessage(result.message);
+          } catch {
+            setLikeMessage("收藏失败");
+          } finally {
+            setLikeBusy(false);
+          }
+        }}
+      >
+        <span>{p.name}</span>
+      </button>
+    ))}
+  </div>
+)}
+
+{likeMessage && (
+  <div style={{
+    fontSize: 12,
+    color: "#aaa",
+    textAlign: "center",
+    padding: "6px"
+  }}>
+    {likeMessage}
+  </div>
+)}
           {track && player && (
             <>
               <input
