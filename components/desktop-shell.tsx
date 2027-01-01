@@ -5103,7 +5103,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
               <header className="phone-status-bar">
                 <StatusClock />
-                <MusicIsland />
+                <MusicIsland onOpenMusicApp={() => openApp("music")} />
                 <div className="status-right" aria-hidden>
                   <svg viewBox="0 0 72 51" className="status-signal" fill="currentColor">
                     <path d="M11.6,41.9c0,1.4,0,2.8,0,4.3c0,2.3-1.4,3.7-3.6,3.8c-1.5,0.1-3,0.1-4.4,0c-1.9-0.1-3.2-1.2-3.4-3c-0.3-3.4-0.2-6.8,0-10.1c0.1-1.8,1.5-3,3.3-3.1c1.5-0.1,3-0.1,4.4,0c2.2,0.1,3.6,1.5,3.7,3.8C11.6,39,11.6,40.5,11.6,41.9z" />
