@@ -351,13 +351,18 @@ export default function ListenTogetherPanel({
 
       <style>{`
         .lt-wrapper {
-          position: relative;
-          flex-shrink: 0;
-          width: 100%;
-          box-sizing: border-box;
-          padding: 4px 12px 8px;
-          color: inherit;
-        }
+  position: absolute !important;
+  top: 120px;
+  left: 12px;
+  right: 12px;
+  z-index: 9999;
+  width: auto !important;
+  box-sizing: border-box;
+  padding: 0;
+  color: inherit;
+  background: var(--c-bg, #ffffff);
+  border-radius: 18px;
+}
         .lt-panel {
           border-radius: 18px;
           background: rgba(128,128,128,.08);
