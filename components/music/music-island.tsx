@@ -581,30 +581,42 @@ const openMusic = () => {
           to { transform: scaleY(1.2); }
         }
 
+                .status-island.live-music-island[data-expanded="true"] {
+          background: transparent !important;
+        }
+
+        .live-music-island[data-expanded="true"] .island-main {
+          opacity: 0;
+          pointer-events: none;
+        }
+
         .island-panel {
           position: absolute;
-          top: calc(100% - 3px);
+          top: 0;
           left: 50%;
           transform: translateX(-50%);
+          transform-origin: top center;
           width: calc(100vw - 24px);
-max-width: 460px;
+          max-width: 460px;
           box-sizing: border-box;
           padding: 17px;
           background: #080808;
           border-radius: 27px;
           color: #fff;
           box-shadow: 0 12px 32px #0004;
-          animation: islandOpen .22s ease-out;
+          animation: islandOpen .32s cubic-bezier(.2,.8,.2,1);
         }
 
         @keyframes islandOpen {
           from {
-            opacity: 0;
-            transform: translateX(-50%) scale(.92);
+            opacity: .6;
+            transform: translateX(-50%) scale(.38,.12);
+            border-radius: 40px;
           }
           to {
             opacity: 1;
             transform: translateX(-50%) scale(1);
+            border-radius: 27px;
           }
         }
 
