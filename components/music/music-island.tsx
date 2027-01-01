@@ -1,7 +1,16 @@
+
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  Music2, Heart, Play, Pause,
+  SkipBack, SkipForward, Repeat,
+  Repeat1, Shuffle, ListMusic,
+  ChevronRight, ChevronUp
+} from "lucide-react";
+
 import { useMusicPlayerOptional } from "@/lib/music-context";
+import { loadAllTracks, toggleLike } from "@/lib/music-storage";
 
 function formatTime(value: number) {
   const s = Math.max(0, Math.floor(value || 0));
@@ -11,116 +20,300 @@ function formatTime(value: number) {
 export default function MusicIsland() {
   const player = useMusicPlayerOptional();
   const [expanded, setExpanded] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const [liked, setLiked] = useState(false);
+  const [canLike, setCanLike] = useState(false);
+  const [likeBusy, setLikeBusy] = useState(false);
 
   const track = player?.currentTrack;
+  const trackId = track?.id;
+  const duration = player?.duration || 0;
+  const currentTime = player?.currentTime || 0;
+  const mode = player?.playMode || "sequence";
 
-  if (!player || !track) {
-    return <div className="status-island" />;
-  }
+  useEffect(() => {
+    let cancelled = false;
 
-  const duration = player.duration || 0;
-  const progress = duration > 0
-    ? Math.min(100, player.currentTime / duration * 100)
-    : 0;
+    const refresh = async () => {
+      const tracks = await loadAllTracks();
+      const saved = tracks.find(t => t.id === trackId);
+
+      if (!cancelled) {
+        setLiked(!!saved?.liked);
+        setCanLike(!!saved);
+      }
+    };
+
+    setLiked(false);
+    setCanLike(false);
+    void refresh().catch(console.warn);
+
+    const handler = () => {
+      void refresh().catch(console.warn);
+    };
+
+    window.addEventListener("music-library-updated", handler);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("music-library-updated", handler);
+    };
+  }, [trackId]);
+
+  const ModeIcon = mode === "shuffle"
+    ? Shuffle
+    : mode === "repeat-one" ? Repeat1 : Repeat;
+
+  const modeName = mode === "shuffle"
+    ? "随机"
+    : mode === "repeat-one" ? "单曲" : "顺序";
+
+  const changeMode = () => {
+    player?.setPlayMode(
+      mode === "sequence" ? "shuffle"
+      : mode === "shuffle" ? "repeat-one"
+      : "sequence"
+    );
+  };
+
+  const handleLike = async () => {
+    if (!trackId || !canLike || likeBusy) return;
+    setLikeBusy(true);
+
+    try {
+      await toggleLike(trackId);
+    } catch (error) {
+      console.warn("[MusicIsland] Like failed", error);
+    } finally {
+      setLikeBusy(false);
+    }
+  };
+
+  const openMusic = () => {
+    if (!player) return;
+    setExpanded(false);
+    setShowQueue(false);
+    player.openFullPlayer();
+  };
 
   return (
     <div
       className="status-island live-music-island"
       data-expanded={expanded ? "true" : "false"}
       data-swipe-back-ignore
-      onClick={(e) => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
     >
       <button
         type="button"
         className="island-main"
-        onClick={() => setExpanded(!expanded)}
-        aria-label="展开或收起音乐"
+        aria-label={expanded ? "收起灵动岛" : "展开灵动岛"}
+        aria-expanded={expanded}
+        onClick={() => {
+          setExpanded(v => !v);
+          setShowQueue(false);
+        }}
       >
-        {track.coverUrl ? (
-          <img
-            src={track.coverUrl}
-            className="island-cover"
-            alt=""
-          />
-        ) : (
-          <span className="island-note">♫</span>
-        )}
+        {track ? (
+          <>
+            {track.coverUrl ? (
+              <img
+                src={track.coverUrl}
+                className="island-cover"
+                alt=""
+              />
+            ) : <Music2 size={19} />}
 
-        <span className="island-wave">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <i
-              key={i}
-              style={{
-                animationDelay: `${i * 0.13}s`,
-                animationPlayState: player.isPlaying
-                  ? "running"
-                  : "paused",
-              }}
-            />
-          ))}
-        </span>
+            <span className="island-wave">
+              {[0, 1, 2, 3, 4].map(i => (
+                <i
+                  key={i}
+                  style={{
+                    animationDelay: `${i * 0.13}s`,
+                    animationPlayState: player?.isPlaying
+                      ? "running" : "paused",
+                  }}
+                />
+              ))}
+            </span>
+          </>
+        ) : (
+          <span className="island-idle" />
+        )}
       </button>
 
       {expanded && (
         <div className="island-panel">
-          <div
-            className="island-track"
-            onClick={() => {
-              setExpanded(false);
-              player.openFullPlayer();
-            }}
-          >
-            {track.coverUrl && (
-              <img src={track.coverUrl} alt="" />
-            )}
-            <div className="island-info">
-              <strong>{track.title}</strong>
-              <small>{track.artist}</small>
-            </div>
-          </div>
-
-          <input
-            className="island-progress"
-            type="range"
-            min={0}
-            max={100}
-            step={0.1}
-            value={progress}
-            aria-label="播放进度"
-            onChange={(e) =>
-              player.seek(Number(e.target.value) / 100 * duration)
-            }
-          />
-
-          <div className="island-time">
-            <span>{formatTime(player.currentTime)}</span>
-            <span>{formatTime(duration)}</span>
-          </div>
-
-          <div className="island-controls">
-            <button onClick={player.prev} aria-label="上一首">
-              <svg viewBox="0 0 24 24">
-                <path d="M5 5h3v14H5zM9 12l10-7v14z" />
-              </svg>
+          <div className="island-track">
+            <button
+              type="button"
+              className="island-album"
+              onClick={openMusic}
+              aria-label="打开音乐播放器"
+              disabled={!player}
+            >
+              {track?.coverUrl ? (
+                <img src={track.coverUrl} alt="" />
+              ) : <Music2 size={25} />}
             </button>
 
             <button
-              onClick={player.togglePlay}
-              aria-label={player.isPlaying ? "暂停" : "播放"}
+              type="button"
+              className="island-info"
+              onClick={openMusic}
+              disabled={!player}
             >
-              <svg viewBox="0 0 24 24">
-                {player.isPlaying ? (
-                  <path d="M6 4h4v16H6zM14 4h4v16h-4z" />
-                ) : (
-                  <path d="M7 4l14 8-14 8z" />
-                )}
-              </svg>
+              <strong>
+                {track?.title || "暂无播放歌曲"}
+              </strong>
+              <small>
+                {track?.artist ||
+                  (player ? "打开音乐，开始播放" : "播放器暂未初始化")}
+              </small>
             </button>
 
-            <button onClick={player.next} aria-label="下一首">
-              <svg viewBox="0 0 24 24">
-                <path d="M5 5l10 7-10 7zM16 5h3v14h-3z" />
-              </svg>
+            {track && (
+              <button
+                type="button"
+                className="island-heart"
+                aria-label={liked ? "取消收藏" : "收藏歌曲"}
+                disabled={!canLike || likeBusy}
+                title={!canLike ? "请先将歌曲加入音乐库" : undefined}
+                onClick={() => void handleLike()}
+              >
+                <Heart
+                  size={23}
+                  fill={liked ? "#ff5268" : "none"}
+                  color={liked ? "#ff5268" : "currentColor"}
+                />
+              </button>
+            )}
+          </div>
+
+          {track && player && (
+            <>
+              <input
+                className="island-progress"
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.1}
+                value={Math.min(currentTime, duration || 1)}
+                disabled={!duration}
+                aria-label="播放进度"
+                onChange={e => player.seek(Number(e.target.value))}
+              />
+
+              <div className="island-time">
+                <span>{formatTime(currentTime)}</span>
+                <span>{formatTime(duration)}</span>
+              </div>
+
+              <div className="island-controls">
+                <button
+                  type="button"
+                  className="island-mode"
+                  onClick={changeMode}
+                  aria-label="切换播放模式"
+                >
+                  <ModeIcon size={19} />
+                  <small>{modeName}</small>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={player.prev}
+                  aria-label="上一首"
+                >
+                  <SkipBack size={24} fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  className="island-play"
+                  onClick={player.togglePlay}
+                  aria-label={player.isPlaying ? "暂停" : "播放"}
+                >
+                  {player.isPlaying
+                    ? <Pause size={29} fill="currentColor" />
+                    : <Play size={29} fill="currentColor" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={player.next}
+                  aria-label="下一首"
+                >
+                  <SkipForward size={24} fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  className="island-mode"
+                  aria-label="播放队列"
+                  aria-expanded={showQueue}
+                  onClick={() => setShowQueue(v => !v)}
+                >
+                  <ListMusic size={19} />
+                  <small>队列</small>
+                </button>
+              </div>
+
+              {showQueue && (
+                <div className="island-queue">
+                  <div className="island-queue-title">
+                    播放队列 · {player.queue.length} 首
+                  </div>
+
+                  {player.queue.length === 0 && (
+                    <div className="island-empty">暂无歌曲</div>
+                  )}
+
+                  {player.queue.map((song, index) => (
+                    <button
+                      key={`${song.id}-${index}`}
+                      type="button"
+                      className="island-queue-item"
+                      data-current={song.id === trackId}
+                      onClick={() => player.playTrack(song)}
+                    >
+                      <span className="island-queue-index">
+                        {song.id === trackId
+                          ? <Music2 size={14} />
+                          : index + 1}
+                      </span>
+
+                      <span className="island-queue-info">
+                        <strong>{song.title}</strong>
+                        <small>{song.artist}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          <div className="island-shortcuts">
+            <button
+              type="button"
+              onClick={openMusic}
+              disabled={!player}
+            >
+              <Music2 size={17} />
+              <span>打开音乐播放器</span>
+              <ChevronRight size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="island-close"
+              aria-label="收起灵动岛"
+              onClick={() => {
+                setExpanded(false);
+                setShowQueue(false);
+              }}
+            >
+              <ChevronUp size={17} />
             </button>
           </div>
         </div>
@@ -132,7 +325,7 @@ export default function MusicIsland() {
           overflow: visible !important;
           z-index: 100;
           background: #080808;
-          color: white;
+          color: #fff;
         }
 
         .island-main {
@@ -144,9 +337,17 @@ export default function MusicIsland() {
           padding: 4px 9px;
           border: 0;
           background: transparent;
-          color: white;
+          color: #fff;
           cursor: pointer;
           border-radius: inherit;
+        }
+
+        .island-idle {
+          width: 24px;
+          height: 4px;
+          margin: auto;
+          border-radius: 5px;
+          background: #444;
         }
 
         .island-cover {
@@ -154,10 +355,6 @@ export default function MusicIsland() {
           height: 24px;
           object-fit: cover;
           border-radius: 6px;
-        }
-
-        .island-note {
-          font-size: 20px;
         }
 
         .island-wave {
@@ -173,11 +370,11 @@ export default function MusicIsland() {
           height: 15px;
           border-radius: 4px;
           background: #b8d8ff;
-          animation: islandWave 0.8s ease-in-out infinite alternate;
+          animation: islandWave .8s ease-in-out infinite alternate;
         }
 
         @keyframes islandWave {
-          from { transform: scaleY(0.25); }
+          from { transform: scaleY(.25); }
           to { transform: scaleY(1.2); }
         }
 
@@ -186,21 +383,21 @@ export default function MusicIsland() {
           top: calc(100% - 3px);
           left: 50%;
           transform: translateX(-50%);
-          width: 280px;
-          max-width: 82vw;
+          width: 300px;
+          max-width: 84vw;
           box-sizing: border-box;
-          padding: 18px;
+          padding: 17px;
           background: #080808;
-          border-radius: 28px;
+          border-radius: 27px;
           color: #fff;
           box-shadow: 0 12px 32px #0004;
-          animation: islandOpen 0.22s ease-out;
+          animation: islandOpen .22s ease-out;
         }
 
         @keyframes islandOpen {
           from {
             opacity: 0;
-            transform: translateX(-50%) scale(0.9);
+            transform: translateX(-50%) scale(.92);
           }
           to {
             opacity: 1;
@@ -208,24 +405,49 @@ export default function MusicIsland() {
           }
         }
 
+        .island-panel button {
+          border: 0;
+          background: transparent;
+          color: inherit;
+          cursor: pointer;
+          font: inherit;
+          -webkit-tap-highlight-color: transparent;
+        }
+
+        .island-panel button:disabled {
+          opacity: .35;
+          cursor: default;
+        }
+
         .island-track {
           display: flex;
           align-items: center;
-          gap: 12px;
-          margin-bottom: 14px;
-          cursor: pointer;
+          gap: 11px;
+          margin-bottom: 15px;
         }
 
-        .island-track img {
+        .island-panel .island-album {
           width: 52px;
           height: 52px;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+          padding: 0;
+          overflow: hidden;
+          border-radius: 11px;
+          background: #252525;
+        }
+
+        .island-album img {
+          width: 100%;
+          height: 100%;
           object-fit: cover;
-          border-radius: 10px;
         }
 
         .island-info {
           flex: 1;
           min-width: 0;
+          padding: 0;
           text-align: left;
         }
 
@@ -238,20 +460,27 @@ export default function MusicIsland() {
         }
 
         .island-info strong {
-          font-size: 15px;
+          font-size: 14px;
           color: #fff;
         }
 
         .island-info small {
-          font-size: 12px;
+          font-size: 11px;
           color: #aaa;
-          margin-top: 4px;
+          margin-top: 5px;
+        }
+
+        .island-heart {
+          flex-shrink: 0;
+          padding: 4px;
         }
 
         .island-progress {
+          display: block;
           width: 100%;
           height: 4px;
           accent-color: #fff;
+          margin: 4px 0;
         }
 
         .island-time {
@@ -259,33 +488,148 @@ export default function MusicIsland() {
           justify-content: space-between;
           font-size: 10px;
           color: #999;
-          margin-top: 5px;
+          margin-top: 6px;
+          font-variant-numeric: tabular-nums;
         }
 
         .island-controls {
           display: flex;
           align-items: center;
-          justify-content: space-evenly;
-          margin-top: 12px;
+          justify-content: space-between;
+          margin: 13px 0;
+          gap: 3px;
         }
 
         .island-controls button {
-          border: 0;
-          background: transparent;
-          color: #fff;
-          padding: 6px;
-          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 5px;
         }
 
-        .island-controls svg {
-          width: 25px;
-          height: 25px;
-          fill: currentColor;
+        .island-controls .island-mode {
+          flex-direction: column;
+          gap: 4px;
+          color: #bbb;
         }
 
-        .island-controls button:nth-child(2) svg {
-          width: 34px;
-          height: 34px;
+        .island-mode small {
+          font-size: 9px;
+          white-space: nowrap;
+        }
+
+        .island-controls .island-play {
+          width: 43px;
+          height: 43px;
+          border-radius: 50%;
+          background: #fff;
+          color: #080808;
+        }
+
+        .island-queue {
+          max-height: 190px;
+          overflow-y: auto;
+          overscroll-behavior: contain;
+          border-radius: 12px;
+          background: #171717;
+          margin-bottom: 12px;
+          padding: 8px;
+        }
+
+        .island-queue-title {
+          color: #aaa;
+          font-size: 10px;
+          padding: 5px 4px 8px;
+        }
+
+        .island-panel .island-queue-item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          width: 100%;
+          padding: 8px 5px;
+          text-align: left;
+          border-radius: 8px;
+        }
+
+        .island-queue-item[data-current="true"] {
+          background: #292929;
+          color: #b8d8ff;
+        }
+
+        .island-queue-index {
+          width: 18px;
+          flex-shrink: 0;
+          font-size: 11px;
+          text-align: center;
+        }
+
+        .island-queue-info {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .island-queue-info strong,
+        .island-queue-info small {
+          display: block;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .island-queue-info strong {
+          font-size: 12px;
+        }
+
+        .island-queue-info small {
+          font-size: 10px;
+          color: #999;
+          margin-top: 3px;
+        }
+
+        .island-empty {
+          color: #888;
+          font-size: 11px;
+          padding: 8px;
+        }
+
+        .island-shortcuts {
+          display: flex;
+          align-items: center;
+          border-top: 1px solid #292929;
+          padding-top: 10px;
+          gap: 8px;
+        }
+
+        .island-shortcuts button {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 6px 0;
+          font-size: 11px;
+        }
+
+        .island-shortcuts button:first-child {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .island-shortcuts button:first-child span {
+          flex: 1;
+          text-align: left;
+        }
+
+        .island-shortcuts .island-close {
+          padding: 6px 8px;
+          border-radius: 9px;
+          background: #222;
+          color: #bbb;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .island-wave i, .island-panel {
+            animation: none;
+          }
         }
       `}</style>
     </div>
