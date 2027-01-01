@@ -1,5 +1,5 @@
 "use client";
-import ListenTogetherPanel from "./listen-together-panel";
+
 import { loadVirtualLifeState, saveVirtualLifeState } from "@/lib/life/life-storage";
 import { getActorClock, getCurrentActorSchedule, resolveActorLifeNow, settleActorTimelineToNow } from "@/lib/life/life-runtime";
 import { setOnlineChatForegroundLease } from "@/lib/life/life-scheduler-coordinator";
@@ -6836,17 +6836,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     </span>
                 </div>
             </header>
-			{!session.isGroup && (
-    <ListenTogetherPanel
-        characterId={resolveSessionCharacterId(session) || ""}
-        characterName={character?.name || "TA"}
-        characterAvatar={character?.avatar || ""}
-        userAvatar={effectiveUserAvatar || ""}
-        onRequestReply={() => {
-            void triggerAIResponse();
-        }}
-    />
-)}
+	
             {sleepNotice && !session.isGroup && (
                 <div className="chat-room-main-pane" style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 12px 8px", padding: "8px 12px", borderRadius: 12, background: "rgba(118, 83, 77, 0.10)", border: "1px solid rgba(118, 83, 77, 0.18)", fontSize: 12, color: "var(--c-text, #493c34)" }}>
                     <span style={{ flex: 1, minWidth: 0 }}>🌙 {character?.name || "TA"} 正在睡觉，已收到你 {sleepNotice.pending} 条消息。再发 {Math.max(0, sleepNotice.threshold - sleepNotice.pending)} 条左右会随机吵醒，也可以直接叫醒 TA。</span>
