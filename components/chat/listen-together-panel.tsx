@@ -68,22 +68,13 @@ export default function ListenTogetherPanel({
     };
   }, []);
 useEffect(() => {
-  const handler = () => {
+  if (
+    session?.characterId === characterId &&
+    session?.status === "active"
+  ) {
     setExpanded(true);
-  };
-
-  window.addEventListener(
-    "open-listen-together-panel",
-    handler
-  );
-
-  return () => {
-    window.removeEventListener(
-      "open-listen-together-panel",
-      handler
-    );
-  };
-}, []);
+  }
+}, [session?.characterId, session?.status, characterId]);
   useEffect(() => {
     let cancelled = false;
 
