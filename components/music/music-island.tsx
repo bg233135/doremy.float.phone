@@ -586,8 +586,8 @@ const openMusic = () => {
           top: calc(100% - 3px);
           left: 50%;
           transform: translateX(-50%);
-          width: 300px;
-          max-width: 84vw;
+          width: calc(100vw - 24px);
+max-width: 460px;
           box-sizing: border-box;
           padding: 17px;
           background: #080808;
