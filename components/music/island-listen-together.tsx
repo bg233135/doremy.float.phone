@@ -140,57 +140,95 @@ export default function IslandListenTogether({
 
   return (
     <section className="ilt-panel">
-      <header className="ilt-header">
-        <Headphones size={20} />
-        <strong>一起听</strong>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="关闭一起听"
-        >
-          <X size={19} />
-        </button>
-      </header>
+            {!busy && (
+        <header className="ilt-header">
+          <Headphones size={18} />
+          <strong>一起听</strong>
+          <button type="button" onClick={onClose}>
+            <X size={17} />
+          </button>
+        </header>
+      )}
 
       {busy && current ? (
         <div className="ilt-session">
-          <div className="ilt-avatars">
-            {avatar(
-              resolveChatUserAvatar(selected?.chat),
-              "我",
-              52
-            )}
+          <div style={{
+            display: "flex",
+            alignItems: "center",
+            width: "100%",
+            gap: 10
+          }}>
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              flexShrink: 0
+            }}>
+              {avatar(
+                resolveChatUserAvatar(selected?.chat),
+                "我",
+                38
+              )}
 
-            <Headphones size={22} />
+              <div style={{
+                marginLeft: -9,
+                border: "2px solid #151515",
+                borderRadius: "50%"
+              }}>
+                {avatar(
+                  selected?.character.avatar,
+                  selected?.character.name || "TA",
+                  38
+                )}
+              </div>
+            </div>
 
-            {avatar(
-              selected?.character.avatar,
-              selected?.character.name || "TA",
-              52
-            )}
-          </div>
+            <div style={{
+              flex: 1,
+              minWidth: 0,
+              textAlign: "left"
+            }}>
+              <div style={{
+                fontSize: 13,
+                fontWeight: 600,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap"
+              }}>
+                {active
+                  ? `与${selected?.character.name || "TA"}一起听`
+                  : selected?.character.name || "TA"}
+              </div>
 
-          <strong className="ilt-name">
-            {selected?.character.name || "TA"}
-          </strong>
+              <div style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+                color: "#999",
+                fontSize: 11,
+                marginTop: 4,
+                fontVariantNumeric: "tabular-nums"
+              }}>
+                <Headphones size={12} />
+                {active
+                  ? time
+                  : current.invitedBy === "character"
+                    ? "邀请你一起听"
+                    : "等待对方接受"}
+              </div>
+            </div>
 
-          <div className="ilt-status">
-            {active
-              ? "正在一起听"
-              : current.invitedBy === "character"
-                ? "TA邀请你一起听"
-                : "等待对方接受邀请"}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭共听面板"
+              style={{ padding: 4 }}
+            >
+              <X size={16} color="#999" />
+            </button>
           </div>
 
           {active && (
             <>
-              <div className="ilt-timer">{time}</div>
-
-              <div className="ilt-status">
-                {player?.currentTrack?.title ||
-                  "还没有播放歌曲"}
-              </div>
-
               {!player?.currentTrack && (
                 <button
                   type="button"
