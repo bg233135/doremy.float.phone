@@ -3044,7 +3044,32 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     window.addEventListener("open-mini-chat", handler);
     return () => window.removeEventListener("open-mini-chat", handler);
   }, []);
+  useEffect(() => {
+    const handler = () => {
+      const sid =
+        miniSessionRef.current?.id ||
+        activeChatSession?.id;
 
+      setShowMiniChat(false);
+      musicOverlayControllerRef.current?.closeFullPlayer();
+      setActiveApp("chat" as IconId);
+      setChatInitSessionId(sid || null);
+
+      if (sid) {
+        window.dispatchEvent(
+          new CustomEvent(CHAT_OPEN_SESSION_EVENT, {
+            detail: { sessionId: sid }
+          })
+        );
+      }
+    };
+
+    window.addEventListener("open-listen-together", handler);
+
+    return () => {
+      window.removeEventListener("open-listen-together", handler);
+    };
+  }, [activeChatSession]);
   const openChatSessionFromNotice = useCallback((sessionId: string) => {
     if (chatMessageNoticeTimerRef.current !== null) {
       window.clearTimeout(chatMessageNoticeTimerRef.current);
