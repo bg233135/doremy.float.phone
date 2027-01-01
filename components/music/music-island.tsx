@@ -6,7 +6,7 @@ import {
   Music2, Heart, Play, Pause,
   SkipBack, SkipForward, Repeat,
   Repeat1, Shuffle, ListMusic,
-  ChevronUp
+  ChevronUp, Headphones, MessageCircle
 } from "lucide-react";
 
 import { useMusicPlayerOptional } from "@/lib/music-context";
@@ -427,13 +427,12 @@ const openMusic = () => {
   }}
 >
   {[
-    { label: "音乐库", icon: "♫", action: openLibrary },
-    { label: "小窗聊天", icon: "☏", action: () => {
+  { label: "音乐库", icon: Music2, action: openLibrary },
+    { label: "小窗聊天", icon: MessageCircle, action: () => {
       setExpanded(false);
       setShowQueue(false);
       window.dispatchEvent(new CustomEvent("open-mini-chat"));
-    }},
-    { label: "一起听", icon: "♬", action: () => {
+    }},{ label: "一起听", icon: Headphones, action: () => {
       setExpanded(false);
       setShowQueue(false);
       window.dispatchEvent(new CustomEvent("open-listen-together"));
@@ -456,11 +455,7 @@ const openMusic = () => {
         width: "100%"
       }}
     >
-      <span style={{
-        fontSize: 21,
-        flex: "none",
-        textAlign: "center"
-      }}>{item.icon}</span>
+      <item.icon size={23} strokeWidth={1.7} />
       <span>{item.label}</span>
     </button>
   ))}
