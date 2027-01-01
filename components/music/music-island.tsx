@@ -6,7 +6,7 @@ import {
   Music2, Heart, Play, Pause,
   SkipBack, SkipForward, Repeat,
   Repeat1, Shuffle, ListMusic,
-  ChevronRight, ChevronUp
+  ChevronUp
 } from "lucide-react";
 
 import { useMusicPlayerOptional } from "@/lib/music-context";
@@ -419,47 +419,68 @@ const openMusic = () => {
             </>
           )}
 
-          <div className="island-shortcuts">
+          <div className="island-shortcuts"
+  style={{
+    display: "grid",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+    gap: 8
+  }}
+>
+  {[
+    { label: "音乐库", icon: "♫", action: openLibrary },
+    { label: "小窗聊天", icon: "☏", action: () => {
+      setExpanded(false);
+      setShowQueue(false);
+      window.dispatchEvent(new CustomEvent("open-mini-chat"));
+    }},
+    { label: "一起听", icon: "♬", action: () => {
+      setExpanded(false);
+      setShowQueue(false);
+      window.dispatchEvent(new CustomEvent("open-listen-together"));
+    }}
+  ].map(item => (
+    <button
+      key={item.label}
+      type="button"
+      onClick={item.action}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "#222",
+        borderRadius: 12,
+        padding: "10px 4px",
+        gap: 5,
+        minWidth: 0,
+        width: "100%"
+      }}
+    >
+      <span style={{
+        fontSize: 21,
+        flex: "none",
+        textAlign: "center"
+      }}>{item.icon}</span>
+      <span>{item.label}</span>
+    </button>
+  ))}
   <button
     type="button"
-    onClick={openLibrary}
-  >
-    <Music2 size={17} />
-    <span>音乐库</span>
-    <ChevronRight size={16} />
-  </button>
-
-  <button
-    type="button"
+    aria-label="收起灵动岛"
     onClick={() => {
       setExpanded(false);
       setShowQueue(false);
-      window.dispatchEvent(
-        new CustomEvent("open-mini-chat")
-      );
     }}
-    aria-label="小窗聊天"
     style={{
-      background: "#222",
-      borderRadius: 9,
-      padding: "8px 12px",
-      whiteSpace: "nowrap"
+      gridColumn: "1 / -1",
+      justifyContent: "center",
+      color: "#aaa",
+      padding: 2
     }}
   >
-    小窗聊天
+    <ChevronUp size={17} />
   </button>
-            <button
-  type="button"
-              className="island-close"
-              aria-label="收起灵动岛"
-              onClick={() => {
-                setExpanded(false);
-                setShowQueue(false);
-              }}
-            >
-              <ChevronUp size={17} />
-            </button>
-          </div>
+</div>
         </div>
       )}
 
