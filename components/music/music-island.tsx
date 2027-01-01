@@ -17,7 +17,11 @@ function formatTime(value: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export default function MusicIsland() {
+export default function MusicIsland({
+  onOpenMusicApp,
+}: {
+  onOpenMusicApp?: () => void;
+}) {
   const player = useMusicPlayerOptional();
   const [expanded, setExpanded] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
@@ -89,13 +93,27 @@ export default function MusicIsland() {
     }
   };
 
-  const openMusic = () => {
-    if (!player) return;
-    setExpanded(false);
-    setShowQueue(false);
-    player.openFullPlayer();
-  };
+  const openLibrary = () => {
+  setExpanded(false);
+  setShowQueue(false);
 
+  if (onOpenMusicApp) {
+    onOpenMusicApp();
+  } else if (track) {
+    player?.openFullPlayer();
+  }
+};
+
+const openMusic = () => {
+  if (!track) {
+    openLibrary();
+    return;
+  }
+
+  setExpanded(false);
+  setShowQueue(false);
+  player?.openFullPlayer();
+};
   return (
     <div
       className="status-island live-music-island"
@@ -294,18 +312,36 @@ export default function MusicIsland() {
           )}
 
           <div className="island-shortcuts">
-            <button
-              type="button"
-              onClick={openMusic}
-              disabled={!player}
-            >
-              <Music2 size={17} />
-              <span>打开音乐播放器</span>
-              <ChevronRight size={16} />
-            </button>
+  <button
+    type="button"
+    onClick={openLibrary}
+  >
+    <Music2 size={17} />
+    <span>音乐库</span>
+    <ChevronRight size={16} />
+  </button>
 
+  <button
+    type="button"
+    onClick={() => {
+      setExpanded(false);
+      setShowQueue(false);
+      window.dispatchEvent(
+        new CustomEvent("open-mini-chat")
+      );
+    }}
+    aria-label="小窗聊天"
+    style={{
+      background: "#222",
+      borderRadius: 9,
+      padding: "8px 12px",
+      whiteSpace: "nowrap"
+    }}
+  >
+    小窗聊天
+  </button>
             <button
-              type="button"
+  type="button"
               className="island-close"
               aria-label="收起灵动岛"
               onClick={() => {
