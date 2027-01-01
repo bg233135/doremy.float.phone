@@ -122,7 +122,7 @@ export default function IslandListenTogether({
   };
 
   const avatar = (
-    src: string | undefined,
+        src: string | null | undefined,
     name: string,
     size = 42
   ) => (
