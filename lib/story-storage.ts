@@ -4,7 +4,10 @@ import { hydrateKvDb, kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { resolveNewStorySettings } from "./story-settings-templates";
 
 export type StoryUiPrefs = {
-  renderMode?: "novel" | "rp";
+    renderMode?: "novel" | "rp";
+  rpBubbleColors?: Record<string, string>;
+  rpUserBubbleColor?: string;
+  rpInputMode?: "free" | "narration" | "dialogue";
   hideBubble?: boolean;
   hideAvatar?: boolean;
   hideTimestamp?: boolean;
@@ -868,8 +871,8 @@ export function createOrGetStorySession(characterId: string, options: CreateStor
     memorySettings: options.memorySettings ? { ...options.memorySettings, readableBranchIds: [...options.memorySettings.readableBranchIds], sharedMemoryTypes: [...options.memorySettings.sharedMemoryTypes] } : (base?.memorySettings ? { ...base.memorySettings, readableBranchIds: [...base.memorySettings.readableBranchIds], sharedMemoryTypes: [...base.memorySettings.sharedMemoryTypes] } : undefined),
     createdAt: now,
     updatedAt: now,
-    foldTags: base?.foldTags ?? "think,thinking,story_status,story_theater",
-    contextExcludedTags: base?.contextExcludedTags ?? "think,thinking,story_theater",
+        foldTags: base?.foldTags ?? "think,thinking,story_status,story_theater,story_options",
+    contextExcludedTags: base?.contextExcludedTags ?? "think,thinking,story_theater,story_options",
     customCSS: base?.customCSS,
     // 新角色的第一段剧情套用「生成设置模板」；分线等可继承的场景照旧沿用主线设置。
     settings: resolveNewStorySettings(base?.settings),
@@ -1062,7 +1065,9 @@ export function replaceStoryMessages(sessionId: string, messages: StoryMessage[]
 }
 
 function compactProjectionText(text: string, maxLen = 160): string {
-  const plain = text
+    const plain = text
+    .replace(/<story_options(?:\s[^>]*)?>[\s\S]*?<\/story_options\s*>/gi, " ")
+    .replace(/<!--RHR-FOLD:story_options-->[\s\S]*?<!--\/RHR-FOLD-->/gi, " ")
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/[#>*_`-]+/g, " ")
@@ -1107,7 +1112,7 @@ export function loadStoryProjectionEntries(
     if (recentIds.has(current.id)) {
       const session = sessionById.get(current.sessionId);
       const excluded = new Set([
-        "think", "thinking", "story_theater", "summary",
+                "think", "thinking", "story_theater", "story_options", "summary",
         ...(session?.contextExcludedTags || "").split(",").map(tag => tag.trim().toLowerCase()).filter(Boolean),
       ]);
 
