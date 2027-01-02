@@ -1795,7 +1795,7 @@ export function ResourceHubApp({ onClose, onNotice }: { onClose: () => void; onN
                     position: absolute;
                     inset: 0;
                     background: #008080;
-                    padding: calc(var(--status-bar-top, 12px) + 48px) 10px 16px;
+                    padding: calc(var(--phone-titlebar-safe-top, 48px) + 8px) 10px 16px !important;
                     display: flex;
                     flex-direction: column;
                     overflow: hidden;
