@@ -11,6 +11,51 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/solid";
 
+// RP 仅改变显示，不修改原始剧情。复杂富文本交回原渲染器。
+type StoryRpPart = { kind: "narration" | "dialogue" | "rich"; content: string; speaker?: string };
+function splitStoryRpParts(content: string, names: string[], singleName?: string): StoryRpPart[] {
+  const parts: StoryRpPart[] = [];
+  const add = (kind: StoryRpPart["kind"], text: string, speaker?: string) => {
+    if (text.trim()) parts.push({ kind, content: text, speaker });
+  };
+  const splitPlain = (plain: string) => {
+    if (/[<>\x60*~]|\[[^\]]*\]\(|^\s*(?:#{1,6}\s|[-+]\s|\d+\.\s|\|)/m.test(plain)) {
+      add("rich", plain);
+      return;
+    }
+    let cursor = 0;
+    for (const match of plain.matchAll(/「([^」\n]+)」|⌈([^⌈⌋]+)⌋|“([^“”\n]+)”/g)) {
+      const index = match.index!;
+      const inner = match[1] ?? match[2] ?? match[3] ?? "";
+      if (!inner.trim() || /^[…．.。・~～！!？?\s]+$/.test(inner)) continue;
+      let before = plain.slice(cursor, index);
+      let speaker: string | undefined = singleName;
+      const label = before.match(/(?:^|\n)\s*([^：:\n]{1,32})[：:]\s*$/);
+      if (label && names.includes(label[1].trim())) {
+        speaker = label[1].trim();
+        before = before.slice(0, label.index);
+      }
+      if (match[2] != null) {
+        const legacy = inner.match(/^([^：:\n]{1,32})[：:]\s*([\s\S]+)$/);
+        if (legacy) speaker = names.includes(legacy[1].trim()) ? legacy[1].trim() : undefined;
+      }
+      add("narration", before);
+      add("dialogue", match[0], speaker);
+      cursor = index + match[0].length;
+    }
+    add("narration", plain.slice(cursor));
+  };
+  let cursor = 0;
+  for (const match of content.matchAll(/<!--RHR-FOLD:[^>]+-->\s*[\s\S]*?\s*<!--\/RHR-FOLD-->/g)) {
+    const index = match.index!;
+    splitPlain(content.slice(cursor, index));
+    add("rich", match[0]);
+    cursor = index + match[0].length;
+  }
+  splitPlain(content.slice(cursor));
+  return parts.length ? parts : [{ kind: "rich", content }];
+}
+
 /* 三条粗横条的实心菜单图标，与实心图标集的笔画粗细一致 */
 function SolidMenuIcon({ size = 17 }: { size?: number }) {
   return (
@@ -537,6 +582,12 @@ export function StoryApp({ onClose }: StoryAppProps) {
   const storyDisplayName = activeGroup?.name || currentCharacter?.name || "剧情";
   const storyAvatar = ownerMainSession?.storyAvatar || currentCharacter?.avatar || "";
   const uiPrefs = currentSession?.uiPrefs || {};
+  const isRpView = uiPrefs.renderMode === "rp";
+  const rpCharacters = activeGroup
+    ? characters.filter((character) => activeGroup.characterIds.includes(character.id))
+    : currentCharacter ? [currentCharacter] : [];
+  const rpNames = rpCharacters.map((character) => character.name);
+  const rpSingleName = !activeGroup ? currentCharacter?.name : undefined;
   const customFontSource = uiPrefs.customFontDataUrl || uiPrefs.customFontUrl || "";
   const storyShellStyle = customFontSource
     ? ({ "--story-font": '"StoryCustomFont", "Noto Serif SC", "Songti SC", serif' } as CSSProperties)
@@ -1869,6 +1920,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
     <div
       className={`story-app-shell story-session-${currentSession.id}`}
       data-story-theme={uiPrefs.theme || "paper"}
+      data-story-render-mode={isRpView ? "rp" : "novel"}
       style={storyShellStyle}
       onTouchStart={(event) => handleTouchStart(event.touches[0]?.clientX || 0)}
       onTouchMove={(event) => handleTouchMove(event.touches[0]?.clientX || 0)}
@@ -1902,7 +1954,12 @@ export function StoryApp({ onClose }: StoryAppProps) {
                 <span>{storyDisplayName}</span>
               </div>
             </div>
-            <div className="story-header-center" />
+            <div className="story-header-center">
+              <button type="button" className="story-rp-toggle" aria-pressed={isRpView}
+                aria-label={isRpView ? "切换到小说模式" : "切换到 RP 模式"}
+                onClick={() => applySessionUpdates({ uiPrefs: { ...uiPrefs, renderMode: isRpView ? "novel" : "rp" } })}
+              >{isRpView ? "RP" : "小说"}</button>
+            </div>
             <div className="story-header-right" style={{ gap: 8 }}>
               <button className="story-top-btn" onClick={() => setQuickStoryOpen(true)} aria-label="快捷进入新剧情">
                 <PlusIcon width={16} height={16} />
@@ -1990,6 +2047,22 @@ export function StoryApp({ onClose }: StoryAppProps) {
                     : message.role === "assistant"
                       ? (currentCharacter.avatar || undefined)
                       : undefined;
+                  const content = message.renderedContent || message.rawContent;
+                  const rpParts = isRpView && message.role === "assistant"
+                    ? splitStoryRpParts(content, rpNames, rpSingleName)
+                    : null;
+                  const renderContent = (value: string, id: string, allowVoice = true) => (
+                    <StoryHtmlRenderer
+                      content={value}
+                      messageId={id}
+                      onOptionSelect={handleOptionSelect}
+                      onVoicePlay={allowVoice && message.role === "assistant" ? handleStoryVoicePlay : undefined}
+                      playingVoiceSegmentId={playingVoiceSegmentId}
+                      statusRenderHtml={activeStatusRenderHtml}
+                      theaterRenderHtml={activeTheaterRenderHtml}
+                      serifIframeFallback
+                    />
+                  );
                   return (
                     <article
                       key={message.id}
@@ -2008,9 +2081,11 @@ export function StoryApp({ onClose }: StoryAppProps) {
                     >
                       {message.role !== "system" ? (
                         <div className="story-msg-head">
-                          <div className="story-avatar-wrap">
-                            <Avatar src={avatarUrl} name={speakerName} size="md" />
-                          </div>
+                          {!(isRpView && message.role === "assistant") && (
+                            <div className="story-avatar-wrap">
+                              <Avatar src={avatarUrl} name={speakerName} size="md" />
+                            </div>
+                          )}
                           <div className="story-msg-meta">
                             <span className="story-msg-name">{speakerName}</span>
                             <span className="story-msg-time">{formatStoryTime(message.createdAt)}</span>
@@ -2043,16 +2118,34 @@ export function StoryApp({ onClose }: StoryAppProps) {
                               </div>
                             </div>
                           ) : (
-                            <StoryHtmlRenderer
-                              content={message.renderedContent || message.rawContent}
-                              messageId={message.id}
-                              onOptionSelect={handleOptionSelect}
-                              onVoicePlay={message.role === "assistant" ? handleStoryVoicePlay : undefined}
-                              playingVoiceSegmentId={playingVoiceSegmentId}
-                              statusRenderHtml={activeStatusRenderHtml}
-                              theaterRenderHtml={activeTheaterRenderHtml}
-                              serifIframeFallback
-                            />
+                            rpParts ? (
+                              <div className="story-rp-parts">
+                                {rpParts.map((part, index) => {
+                                  const id = `${message.id}-rp-${index}`;
+                                  if (part.kind !== "dialogue") {
+                                    return (
+                                      <div key={id} className={part.kind === "narration" ? "story-rp-narration" : "story-rp-rich"}>
+                                        {renderContent(part.content, id, !activeGroup)}
+                                      </div>
+                                    );
+                                  }
+                                  const speaker = rpCharacters.find((character) => character.name === part.speaker);
+                                  return (
+                                    <div className="story-rp-dialogue" key={id}>
+                                      <div className="story-rp-avatar">
+                                        <Avatar src={speaker?.avatar || undefined} name={part.speaker || "对白"} size="sm" />
+                                      </div>
+                                      <div className="story-rp-dialogue-body">
+                                        <span className="story-rp-speaker">{part.speaker || "对白"}</span>
+                                        <div className="story-rp-dialogue-bubble">
+                                          {renderContent(part.content, id, !activeGroup || speaker?.id === activeCharacterId)}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : renderContent(content, message.id)
                           )}
                         </div>
                         {activeMessageId === message.id && (() => {
