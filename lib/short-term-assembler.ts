@@ -1475,8 +1475,10 @@ export function prepareGroupShortTermContext(
     wbActivationContext: string;
     unifiedRecentItems: UnifiedRecentItem[];
 } {
-    const uniqueCharacterIds = [...new Set(characterIds)];
+        const uniqueCharacterIds = [...new Set(characterIds)];
     const timelineByKey = new Map<string, NativeTimelineEntry>();
+    const ownerIdsByKey = new Map<string, Set<string>>();
+    const characterNames = new Map(loadCharacters().map(c => [c.id, c.name]));
     const timeAware = resolvePromptTimeAware(options?.timeAware);
     const memConfig = loadMemoryConfigForCharacters(uniqueCharacterIds);
     const allowed = memConfig.shortTermAllowedSources ?? {};
@@ -1492,23 +1494,49 @@ export function prepareGroupShortTermContext(
         timeline = filterTimelineByAllowedSources(timeline, allowed);
         timeline = timeline.filter(entry => entry.sourceDetail !== "life_shared_event");
         timeline = limitTimelineForApp(timeline, "group_chat", memConfig.shortTermAppLimits as Record<string, unknown> | undefined);
+
         for (const entry of timeline) {
             if (entry.sourceApp === "chat" && entry.sourceDetail === "group" && entry.groupSessionId === options?.excludeGroupSessionId) {
                 continue;
             }
-            timelineByKey.set(buildNativeTimelineKey(entry), entry);
+
+            const key = buildNativeTimelineKey(entry);
+            const previous = timelineByKey.get(key);
+
+            const owners = previous?.content === entry.content
+                ? (ownerIdsByKey.get(key) ?? new Set<string>())
+                : new Set<string>();
+
+            owners.add(characterId);
+            ownerIdsByKey.set(key, owners);
+            timelineByKey.set(key, entry);
         }
     }
 
-    const timeline = [...timelineByKey.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    const rawTimeline = [...timelineByKey.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
     const activationPool = [
-        ...timeline.map(entry => ({ timestamp: entry.timestamp, content: entry.content })),
+        ...rawTimeline.map(entry => ({ timestamp: entry.timestamp, content: entry.content })),
         ...history.filter(msg => msg.mediaType !== "tool_notice").map(msg => ({ timestamp: msg.createdAt, content: msg.content })),
     ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
     const wbActivationContext = activationPool.slice(-10).map(item => {
         const content = item.content.trim();
         return content.length > 1500 ? `${content.slice(0, 1500)}…` : content;
     }).join("\n");
+
+    const timeline = rawTimeline.map(entry => {
+        const owners = [...(ownerIdsByKey.get(buildNativeTimelineKey(entry)) ?? [])];
+
+        if (owners.length === uniqueCharacterIds.length) return entry;
+
+        const names = owners.map(id => characterNames.get(id) || id).join("、");
+
+        return {
+            ...entry,
+            content: `[仅以下角色已知：${names}；其他角色不得直接引用或表现为知情]\n${entry.content}`,
+        };
+    });
 
     const budget = typeof options?.budgetOverride === "number" ? options.budgetOverride : memConfig.shortTermTokenBudget;
 
