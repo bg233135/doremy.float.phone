@@ -599,7 +599,7 @@ async function runNativeGroupToolLoop(params: {
     callbacks?: ChatCompletionCallbacks;
 }): Promise<string> {
     const { session, llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, appTags, signal, callbacks } = params;
-    const MAX_TOOL_ROUNDS = 5;
+    const MAX_TOOL_ROUNDS = 3;
     const onlineThinkingEnabled = preset?.online_thinking_enabled === true;
     const onlineThinkingTag = preset?.online_thinking_tag?.trim() || "thinking";
     const persistedSession = loadChatSessions().find(item => item.id === session.id);
@@ -618,24 +618,50 @@ async function runNativeGroupToolLoop(params: {
     const expandableSourceKeys = new Set(enabledTools.filter(tool => !isNativeSingleTool(tool)).map(nativeToolSourceKey));
     let finalRawOutput = "";
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+        const finalReplyOnly = round === MAX_TOOL_ROUNDS;
+
+        const roundMessages: LlmRequestMessage[] = finalReplyOnly
+            ? [
+                ...requestMessages.map<LlmRequestMessage>(message => {
+                    if (message.role === "tool") {
+                        return {
+                            role: "user",
+                            content: `【工具返回结果：${message.name}】\n${message.content}`,
+                        };
+                    }
+                    if (message.role === "assistant" && message.toolCalls?.length) {
+                        return {
+                            role: "assistant",
+                            content: message.content || "已执行工具查询。",
+                        };
+                    }
+                    return message;
+                }),
+                {
+                    role: "system",
+                    content: "本轮工具调用已结束。根据已有记忆与工具结果直接回复用户，不再查询或调用工具。不知道的事情如实说明。保持原有群聊角色发言格式。",
+                },
+            ]
+            : requestMessages;
+
+        const roundTools = finalReplyOnly ? [] : nativeBundle.definitions;
+
         let result: Awaited<ReturnType<typeof sendLLMToolRequest>>;
         try {
             if (isSessionStreamingEnabled(session, true)) {
                 let streamReasoning = "";
-                result = await sendLLMToolStreamRequest(config, preset, requestMessages, nativeBundle.definitions, regexes, meta, {
+                result = await sendLLMToolStreamRequest(config, preset, roundMessages, roundTools, regexes, meta, {
                     appId: "group_chat",
                     appTags,
                     debugSessionId: session.id,
                     signal,
                 }, {
                     onDelta: (text) => callbacks?.onStreamDelta?.(text),
-                    // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）
-                    // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
                     onReasoningDelta: onlineThinkingEnabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
                 });
             } else {
-                result = await sendLLMToolRequest(config, preset, requestMessages, nativeBundle.definitions, regexes, meta, {
+                result = await sendLLMToolRequest(config, preset, roundMessages, roundTools, regexes, meta, {
                     appId: "group_chat",
                     appTags,
                     debugSessionId: session.id,
@@ -662,7 +688,13 @@ async function runNativeGroupToolLoop(params: {
         // 剔除预设配置的文本片段（<思考结束> 等残留标签）
         displayContent = stripPresetTexts(displayContent, preset);
         const assistantForToolContext = stripStateAndInnerForPrompt(displayContent);
-        if (result.toolCalls.length === 0) {
+        if (finalReplyOnly || result.toolCalls.length === 0) {
+    if (finalReplyOnly) {
+        displayContent = stripToolTags(displayContent);
+        if (!displayContent.trim()) {
+            throw new ChatEngineError("工具调用已结束，但模型未返回正文，请重试。");
+        }
+    }
             throwIfAborted(signal);
             // 无工具调用的最终轮：把解析到的思维链交给回调（随后由 processGroupParts 挂到本轮首条气泡）
             // 标签解析开启时已用标签思维链覆盖，此处不再重复喂原生
