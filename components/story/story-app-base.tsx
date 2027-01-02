@@ -11,49 +11,51 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/solid";
 
-// RP 仅改变显示，不修改原始剧情。复杂富文本交回原渲染器。
-type StoryRpPart = { kind: "narration" | "dialogue" | "rich"; content: string; speaker?: string };
-function splitStoryRpParts(content: string, names: string[], singleName?: string): StoryRpPart[] {
-  const parts: StoryRpPart[] = [];
-  const add = (kind: StoryRpPart["kind"], text: string, speaker?: string) => {
-    if (text.trim()) parts.push({ kind, content: text, speaker });
-  };
-  const splitPlain = (plain: string) => {
-    if (/[<>\x60*~]|\[[^\]]*\]\(|^\s*(?:#{1,6}\s|[-+]\s|\d+\.\s|\|)/m.test(plain)) {
-      add("rich", plain);
-      return;
-    }
-    let cursor = 0;
-    for (const match of plain.matchAll(/「([^」\n]+)」|⌈([^⌈⌋]+)⌋|“([^“”\n]+)”/g)) {
-      const index = match.index!;
-      const inner = match[1] ?? match[2] ?? match[3] ?? "";
-      if (!inner.trim() || /^[…．.。・~～！!？?\s]+$/.test(inner)) continue;
-      let before = plain.slice(cursor, index);
-      let speaker: string | undefined = singleName;
-      const label = before.match(/(?:^|\n)\s*([^：:\n]{1,32})[：:]\s*$/);
-      if (label && names.includes(label[1].trim())) {
-        speaker = label[1].trim();
-        before = before.slice(0, label.index);
-      }
-      if (match[2] != null) {
-        const legacy = inner.match(/^([^：:\n]{1,32})[：:]\s*([\s\S]+)$/);
-        if (legacy) speaker = names.includes(legacy[1].trim()) ? legacy[1].trim() : undefined;
-      }
-      add("narration", before);
-      add("dialogue", match[0], speaker);
-      cursor = index + match[0].length;
-    }
-    add("narration", plain.slice(cursor));
-  };
-  let cursor = 0;
-  for (const match of content.matchAll(/<!--RHR-FOLD:[^>]+-->\s*[\s\S]*?\s*<!--\/RHR-FOLD-->/g)) {
-    const index = match.index!;
-    splitPlain(content.slice(cursor, index));
-    add("rich", match[0]);
-    cursor = index + match[0].length;
-  }
-  splitPlain(content.slice(cursor));
-  return parts.length ? parts : [{ kind: "rich", content }];
+import {
+  splitRpParts, parseRpStatus, parseRpOptions, parseRpScore, safeRpColor,
+  RP_COLORS, RP_USER_COLOR, rpContrast, addRpTag,
+  type RpStatusSection,
+} from "@/lib/story-rp-presentation";
+
+type RpInputMode = "free" | "narration" | "speech";
+type RpPerson = { id: string; name: string; avatar?: string | null };
+const RP_INPUT_LABELS: Record<RpInputMode, string> = { free: "自由", narration: "旁白", speech: "讲话" };
+const RP_USER_KEY = "@user";
+const RP_USER_PREFIX = /^【玩家(旁白|讲话)】\s*/;
+const getRpUserInput = (value: string) => {
+  const match = value.match(RP_USER_PREFIX);
+  return { text: value.replace(RP_USER_PREFIX, ""), mode: match?.[1] === "旁白" ? "narration" : match?.[1] === "讲话" ? "speech" : "free" };
+};
+const rpColorStyle = (color: string) => ({ "--rp-color": color, "--rp-ink": rpContrast(color) } as CSSProperties);
+
+function RpStatusCards({ sections, people, colorFor }: {
+  sections: RpStatusSection[]; people: RpPerson[]; colorFor: (id: string) => string;
+}) {
+  return <div className="story-rp-status-stack">
+    {sections.map((section, index) => {
+      const person = people.find(p => p.name === section.name);
+      if (!person) return <div className="story-rp-scene-grid" key={index}>
+        {section.fields.map((field, i) => <div className="story-rp-scene-tile" key={i}><small>{field.label}</small><div>{field.value}</div></div>)}
+      </div>;
+      const fields = section.fields;
+      const metrics = fields.filter(f => /好感|心情|欲望|亲密|信任|情绪/.test(f.label) && parseRpScore(f.value) !== null);
+      const thought = fields.filter(f => /心声|内心|想法/.test(f.label));
+      const info = fields.filter(f => !metrics.includes(f) && !thought.includes(f));
+      return <section className="story-rp-person-card" key={index} style={rpColorStyle(colorFor(person.id))}>
+        <div className="story-rp-person-heading">
+          <Avatar src={person.avatar || undefined} name={person.name} size="md" />
+          <div><strong>{person.name}</strong><div className="story-rp-person-info">
+            {info.map((field,i)=><div key={i}><small>{field.label}</small><span>{field.value}</span></div>)}
+          </div></div>
+        </div>
+        {metrics.length ? <div className="story-rp-meters">{metrics.map((field,i) => {
+          const value = parseRpScore(field.value)!;
+          return <div className="story-rp-meter" key={i}><span>{field.label}</span><div role="progressbar" aria-label={field.label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}><i style={{width: `${value}%`}} /></div><strong>{value}%</strong></div>;
+        })}</div> : null}
+        {thought.map((field,i)=><div className="story-rp-inner-voice" key={i}><small>{field.label}</small><div>{field.value}</div></div>)}
+      </section>;
+    })}
+  </div>;
 }
 
 /* 三条粗横条的实心菜单图标，与实心图标集的笔画粗细一致 */
@@ -237,6 +239,7 @@ function resizeStoryComposerTextarea(el: HTMLTextAreaElement) {
 type StoryComposerAppendRequest = {
   id: number;
   text: string;
+  suggestion?: boolean;
 };
 
 const STORY_GENERATION_STATUS = ["整理场景", "续写剧情", "打磨对白", "写入故事"];
@@ -310,7 +313,7 @@ const StoryComposer = memo(function StoryComposer({
   voiceEnabled: boolean;
   voicePlaying: boolean;
   voiceProgress: { current: number; total: number };
-  onSend: (text: string) => void;
+  onSend: (text: string, mode?: RpInputMode) => void;
   onContinue: () => void;
   autoReadingEnabled: boolean;
   autoReading: boolean;
@@ -325,6 +328,8 @@ const StoryComposer = memo(function StoryComposer({
   quickInputCursor: "left" | "middle" | "right";
 }) {
   const [draft, setDraft] = useState("");
+  const [inputMode, setInputMode] = useState<RpInputMode>("free");
+  const lastSuggestionRef = useRef("");
   const [quickPanelOpen, setQuickPanelOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number | null>(null);
@@ -362,7 +367,12 @@ const StoryComposer = memo(function StoryComposer({
   useEffect(() => {
     if (!appendRequest || appendRequest.id === lastAppendIdRef.current) return;
     lastAppendIdRef.current = appendRequest.id;
-    setDraft(prev => prev + appendRequest.text);
+    if (appendRequest.suggestion) {
+      const previousSuggestion = lastSuggestionRef.current;
+      setDraft(prev => !prev.trim() || prev === previousSuggestion ? appendRequest.text : prev + "\n" + appendRequest.text);
+      lastSuggestionRef.current = appendRequest.text;
+      setInputMode("free");
+    } else setDraft(prev => prev + appendRequest.text);
     requestAnimationFrame(() => {
       const textarea = textareaRef.current;
       if (!textarea) return;
@@ -383,7 +393,8 @@ const StoryComposer = memo(function StoryComposer({
       const textarea = textareaRef.current;
       if (textarea) resizeStoryComposerTextarea(textarea);
     });
-    onSend(text);
+    lastSuggestionRef.current = "";
+    onSend(text, inputMode);
   };
 
   return (
@@ -463,6 +474,11 @@ const StoryComposer = memo(function StoryComposer({
           </button>
         </>
       ) : null}
+      <button type="button" className="story-rp-input-mode" data-mode={inputMode}
+        title="切换自由输入、旁白或讲话" aria-label={`当前：${RP_INPUT_LABELS[inputMode]}，点击切换`}
+        onClick={() => setInputMode(mode => mode === "free" ? "narration" : mode === "narration" ? "speech" : "free")}>
+        {RP_INPUT_LABELS[inputMode]} <span aria-hidden="true">⌄</span>
+      </button>
       <textarea
         ref={textareaRef}
         rows={1}
@@ -481,7 +497,7 @@ const StoryComposer = memo(function StoryComposer({
             submit();
           }
         }}
-        placeholder="你该怎么回应"
+        placeholder={inputMode === "narration" ? "描述你的动作或场景…" : inputMode === "speech" ? "你想说些什么…" : "你该怎么回应"}
       />
       <button
         className={`story-send-btn${isGenerating ? " is-generating" : ""}`}
@@ -528,6 +544,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [cssModalOpen, setCssModalOpen] = useState(false);
+  const [rpColorOpen, setRpColorOpen] = useState(false);
   const [quickStoryOpen, setQuickStoryOpen] = useState(false);
   const [quickStoryIndependent, setQuickStoryIndependent] = useState(false);
   const [playingVoiceSegmentId, setPlayingVoiceSegmentId] = useState<string | null>(null);
@@ -584,10 +601,22 @@ export function StoryApp({ onClose }: StoryAppProps) {
   const uiPrefs = currentSession?.uiPrefs || {};
   const isRpView = uiPrefs.renderMode === "rp";
   const rpCharacters = activeGroup
-    ? characters.filter((character) => activeGroup.characterIds.includes(character.id))
+    ? activeGroup.characterIds.map(id => characters.find(character => character.id === id)).filter((c): c is NonNullable<typeof c> => Boolean(c))
     : currentCharacter ? [currentCharacter] : [];
   const rpNames = rpCharacters.map((character) => character.name);
   const rpSingleName = !activeGroup ? currentCharacter?.name : undefined;
+  const colorFor = (id: string) => {
+    const i = rpCharacters.findIndex(c => c.id === id);
+    return safeRpColor(uiPrefs.rpBubbleColors?.[id], id === RP_USER_KEY ? RP_USER_COLOR : RP_COLORS[i < 0 ? 7 : i % RP_COLORS.length]);
+  };
+  const updateRpColor = (id: string, color?: string) => {
+    const nextColors = {...uiPrefs.rpBubbleColors};
+    if (color) nextColors[id] = safeRpColor(color, colorFor(id));
+    else delete nextColors[id];
+    const nextPrefs = {...uiPrefs, rpBubbleColors: nextColors};
+    applySessionUpdates({uiPrefs: nextPrefs});
+  };
+
   const customFontSource = uiPrefs.customFontDataUrl || uiPrefs.customFontUrl || "";
   const storyShellStyle = customFontSource
     ? ({ "--story-font": '"StoryCustomFont", "Noto Serif SC", "Songti SC", serif' } as CSSProperties)
@@ -610,6 +639,23 @@ export function StoryApp({ onClose }: StoryAppProps) {
     ?? (["status-default", "status-html"].includes(activeStatusScheme?.id || "") ? STORY_DEFAULT_STATUS_RENDER : "");
   const activeTheaterRenderHtml = activeTheaterScheme?.renderHtml
     ?? (["theater-default", "theater-furry"].includes(activeTheaterScheme?.id || "") ? STORY_DEFAULT_THEATER_RENDER : "");
+  const nativeStatus = !activeStatusScheme || activeStatusRenderHtml === STORY_DEFAULT_STATUS_RENDER;
+  const nativeTheater = !activeTheaterScheme || activeTheaterRenderHtml === STORY_DEFAULT_THEATER_RENDER;
+  // This is a transient request prompt, not a change to user presets/worldbooks/memory.
+  function presentationSettings(session: StorySession | null | undefined): StoryCharacterSettings {
+    const settings = session?.settings || {};
+    const rp = session?.uiPrefs?.renderMode === "rp";
+    const names = (session?.participantIds || [activeCharacterId]).map(id => characters.find(c=>c.id===id)?.name).filter(Boolean);
+    const useNative = !settings.activeStatusSchemeId || ["status-default","status-html"].includes(settings.activeStatusSchemeId);
+    const format = [
+      "【玩家输入类型】若用户输入以【玩家旁白】或【玩家讲话】起始，仅用来区分叙述与实际说出口的话，不要复述标签；用户可自由输入，不替用户决定行动。",
+      rp ? `【RP 显示约定】旁白独立成段，每个角色对白独立一行，使用真实姓名加全角冒号，例如“${names[0] || "角色姓名"}：你好”。不要输出不存在的角色姓名或合并多个说话者，旁白不用加姓名。` : "",
+      useNative && nativeStatus ? `【状态栏细化】原 <story_status> 先按行输出 时间｜…、地点｜…、关系温度｜…、当前情境｜…，再对场内实际参与的每个角色输出标题【角色：姓名】（姓名取实际人物：${names.join("、")}），其下逐行写 位置｜…、服装｜…、好感度｜0–100%、心情值｜0–100%、欲望值｜0–100%（情节需要时）、心声｜…；数值仅为虚构剧情的演绎估计，根据当前剧情与既有状态延续，缺乏依据的值省略，不将某人的私密心声视为其他角色已知事实。保持简洁，不重复全文。` : "",
+      "【回应灵感】正文与原状态/小剧场/摘要之外，单独输出 <story_options> 与 </story_options> 包裹三条短小、彼此不同、可立即编辑的玩家备选回应，每行一条，可混合讲话和动作，保持第一人称或自然玩家输入，不替用户执行，不输出额外说明或标题。任何建议都不属于已发生事实，绝不能写进 summary 或剧情记忆。",
+    ].filter(Boolean).join("\n");
+    return {...settings, extraPrompt: [settings.extraPrompt, format].filter(Boolean).join("\n\n")};
+  }
+
   const boundPreset = useMemo(() => {
     if (!activeCharacterId) return null;
     const slot = resolveBinding(loadBindingConfig(), activeCharacterId, "story");
@@ -1052,6 +1098,10 @@ export function StoryApp({ onClose }: StoryAppProps) {
     composerAppendIdRef.current += 1;
     setComposerAppendRequest({ id: composerAppendIdRef.current, text });
   }, []);
+  const handleRpSuggestion = (text: string) => {
+    composerAppendIdRef.current += 1;
+    setComposerAppendRequest({ id: composerAppendIdRef.current, text, suggestion: true });
+  };
 
   // Close context menu when clicking outside (delay to avoid the opening tap closing it)
   useEffect(() => {
@@ -1446,7 +1496,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
     voiceSequenceIndexRef.current = segments.length;
   }, [collectStoryVoiceSegments, playStoryVoice, playingVoiceSegmentId, showVoiceNotice, uiPrefs.voiceEnabled]);
 
-  function handleSend(userTextInput: string) {
+  function handleSend(userTextInput: string, mode: RpInputMode = "free") {
     const userText = userTextInput.trim();
     if (!activeSessionId || !userText || isGenerating) return;
     const sessionId = activeSessionId;
@@ -1455,7 +1505,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
     const userMessage = pushStoryMessage({
       sessionId,
       role: "user",
-      rawContent: userText,
+      rawContent: mode === "free" ? userText : `【玩家${mode === "narration" ? "旁白" : "讲话"}】\n${userText}`,
       renderedContent: userText,
     });
     setMessages((prev) => [...prev, userMessage]);
@@ -1467,9 +1517,9 @@ export function StoryApp({ onClose }: StoryAppProps) {
     void runStoryGeneration({
       sessionId,
       characterId,
-      settings: currentSession?.settings,
-      foldTags: currentSession?.foldTags,
-      contextExcludedTags: currentSession?.contextExcludedTags,
+      settings: presentationSettings(currentSession),
+      foldTags: addRpTag(currentSession?.foldTags, "think,thinking,summary,story_status,story_theater", "story_options"),
+      contextExcludedTags: addRpTag(currentSession?.contextExcludedTags, "think,thinking,story_theater", "story_options"),
       floatingChatContext,
       participantIds: currentSession?.participantIds || [characterId],
       storyMemory: {
@@ -1518,9 +1568,9 @@ export function StoryApp({ onClose }: StoryAppProps) {
       sessionId,
       characterId,
       history: [...loadStoryMessages(sessionId), virtualMessage],
-      settings: session.settings,
-      foldTags: session.foldTags,
-      contextExcludedTags: session.contextExcludedTags,
+      settings: presentationSettings(session),
+      foldTags: addRpTag(session.foldTags, "think,thinking,summary,story_status,story_theater", "story_options"),
+      contextExcludedTags: addRpTag(session.contextExcludedTags, "think,thinking,story_theater", "story_options"),
       floatingChatContext,
       participantIds: session.participantIds || [characterId],
       storyMemory: {
@@ -1782,9 +1832,9 @@ export function StoryApp({ onClose }: StoryAppProps) {
       sessionId,
       characterId,
       history: contextMessages,
-      settings: currentSession?.settings,
-      foldTags: currentSession?.foldTags,
-      contextExcludedTags: currentSession?.contextExcludedTags,
+      settings: presentationSettings(currentSession),
+      foldTags: addRpTag(currentSession?.foldTags, "think,thinking,summary,story_status,story_theater", "story_options"),
+      contextExcludedTags: addRpTag(currentSession?.contextExcludedTags, "think,thinking,story_theater", "story_options"),
       floatingChatContext,
       participantIds: currentSession?.participantIds || [characterId],
       // 和正常发送用同一份分线记忆设置；之前漏了这几个字段，重试会按默认值去读记忆。
@@ -1964,7 +2014,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
               <button className="story-top-btn" onClick={() => setQuickStoryOpen(true)} aria-label="快捷进入新剧情">
                 <PlusIcon width={16} height={16} />
               </button>
-              <button className="story-top-btn" onClick={() => setCssModalOpen(true)} aria-label="页面样式">
+              <button className="story-top-btn" onClick={() => isRpView ? setRpColorOpen(true) : setCssModalOpen(true)} aria-label={isRpView ? "气泡配色和页面样式" : "页面样式"}>
                 <PaintBrushIcon width={16} height={16} />
               </button>
               <button className="story-top-btn" onClick={() => setSettingsOpen(true)} aria-label="打开剧情设置">
@@ -1988,7 +2038,11 @@ export function StoryApp({ onClose }: StoryAppProps) {
           <div className="story-stage-inner">
             
             {/* ====== 顶部信息阅读卡片 ====== */}
-            <div className="story-meta">
+            {isRpView ? <div className="story-rp-cast" aria-label="参与角色">
+              {rpCharacters.map(c => <button key={c.id} type="button" onClick={() => setRpColorOpen(true)} style={rpColorStyle(colorFor(c.id))}>
+                <Avatar src={c.avatar || undefined} name={c.name} size="sm" /><span>{c.name}</span><i aria-hidden="true"/>
+              </button>)}
+            </div> : <div className="story-meta">
               <div className="story-meta-layout">
                 <div className="story-meta-cover">
                   {storyAvatar ? (
@@ -2012,7 +2066,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
                   </div>
                 </div>
               </div>
-            </div>
+            </div>}
 
             {messages.length === 0 ? (
               <div className="story-empty">
@@ -2047,10 +2101,13 @@ export function StoryApp({ onClose }: StoryAppProps) {
                     : message.role === "assistant"
                       ? (currentCharacter.avatar || undefined)
                       : undefined;
-                  const content = message.renderedContent || message.rawContent;
-                  const rpParts = isRpView && message.role === "assistant"
-                    ? splitStoryRpParts(content, rpNames, rpSingleName)
+                  const userInput = message.role === "user" ? getRpUserInput(message.rawContent) : null;
+                  const content = userInput ? getRpUserInput(message.renderedContent || message.rawContent).text : message.renderedContent || message.rawContent;
+                  const rpParts = message.role === "assistant"
+                    ? splitRpParts(content, rpNames, rpSingleName, isRpView)
                     : null;
+                  const latestReply = !isGenerating && message.id === messages[messages.length - 1]?.id;
+                  const optionList = rpParts?.flatMap(part => part.kind === "options" ? parseRpOptions(part.content) : []).slice(0,3) || [];
                   const renderContent = (value: string, id: string, allowVoice = true) => (
                     <StoryHtmlRenderer
                       content={value}
@@ -2068,6 +2125,8 @@ export function StoryApp({ onClose }: StoryAppProps) {
                       key={message.id}
                       className="story-row"
                       data-role={message.role}
+                      data-player-input={userInput?.mode}
+                      style={message.role === "user" ? rpColorStyle(colorFor(RP_USER_KEY)) : undefined}
                       data-story-message-id={message.id}
                       onPointerDown={(e) => handleMsgPointerDown(e, message.id)}
                       onPointerMove={handleMsgPointerMove}
@@ -2087,7 +2146,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
                             </div>
                           )}
                           <div className="story-msg-meta">
-                            <span className="story-msg-name">{speakerName}</span>
+                            <span className="story-msg-name">{speakerName}{userInput && userInput.mode !== "free" ? <small className="story-rp-input-label">{userInput.mode === "speech" ? "讲话" : "旁白"}</small> : null}</span>
                             <span className="story-msg-time">{formatStoryTime(message.createdAt)}</span>
                           </div>
                         </div>
@@ -2119,19 +2178,31 @@ export function StoryApp({ onClose }: StoryAppProps) {
                             </div>
                           ) : (
                             rpParts ? (
-                              <div className="story-rp-parts">
+                              <div className={isRpView ? "story-rp-parts" : "story-novel-parts"}>
                                 {rpParts.map((part, index) => {
                                   const id = `${message.id}-rp-${index}`;
+                                  if (part.kind === "options") return null;
+                                  if (part.kind === "status" || part.kind === "theater") {
+                                    const isStatus = part.kind === "status";
+                                    const status = isStatus && nativeStatus ? parseRpStatus(part.content, rpNames) : null;
+                                    const plainTheater = !isStatus && nativeTheater && !/<[^>]+>|```/.test(part.content);
+                                    if (status || plainTheater) return <details key={id} className="story-rp-tail" open>
+                                      <summary>{isStatus ? "场景与角色状态" : "小剧场"}</summary>
+                                      {status ? <RpStatusCards sections={status} people={rpCharacters} colorFor={colorFor} /> : <div className="story-rp-theater">{renderContent(part.content, id, false)}</div>}
+                                    </details>;
+                                    const original = `<!--RHR-FOLD:${isStatus ? "story_status" : "story_theater"}-->\n${part.content}\n<!--/RHR-FOLD-->`;
+                                    return <div className="story-rp-rich" key={id}>{renderContent(original,id,false)}</div>;
+                                  }
                                   if (part.kind !== "dialogue") {
                                     return (
-                                      <div key={id} className={part.kind === "narration" ? "story-rp-narration" : "story-rp-rich"}>
-                                        {renderContent(part.content, id, !activeGroup)}
+                                      <div key={id} className={isRpView && part.kind === "narration" ? "story-rp-narration" : "story-rp-rich"}>
+                                        {renderContent(part.content, id, !activeGroup || !isRpView)}
                                       </div>
                                     );
                                   }
                                   const speaker = rpCharacters.find((character) => character.name === part.speaker);
                                   return (
-                                    <div className="story-rp-dialogue" key={id}>
+                                    <div className="story-rp-dialogue" key={id} style={rpColorStyle(colorFor(speaker?.id || ""))}>
                                       <div className="story-rp-avatar">
                                         <Avatar src={speaker?.avatar || undefined} name={part.speaker || "对白"} size="sm" />
                                       </div>
@@ -2144,6 +2215,10 @@ export function StoryApp({ onClose }: StoryAppProps) {
                                     </div>
                                   );
                                 })}
+                                {latestReply && optionList.length ? <details className="story-rp-options" data-story-interactive>
+                                  <summary><span>回应灵感</span><small>{optionList.length} 个可选回应</small></summary>
+                                  <div>{optionList.map((option,i)=><button key={i} type="button" onClick={() => handleRpSuggestion(option)} disabled={isGenerating}><span>{option}</span><span aria-hidden="true">↗</span></button>)}</div>
+                                </details> : null}
                               </div>
                             ) : renderContent(content, message.id)
                           )}
@@ -2197,7 +2272,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
         voiceEnabled={Boolean(uiPrefs.voiceEnabled)}
         voicePlaying={Boolean(playingVoiceSegmentId)}
         voiceProgress={voiceSequenceProgress}
-        onSend={(text) => { void handleSend(text); }}
+        onSend={(text, mode) => { void handleSend(text, mode); }}
         onContinue={() => { void handleSend("继续"); }}
         autoReadingEnabled={Boolean(uiPrefs.autoReadingEnabled)}
         autoReading={autoReading}
@@ -2218,6 +2293,22 @@ export function StoryApp({ onClose }: StoryAppProps) {
         quickInputCursor={quickInputCursor}
       />
 
+      {rpColorOpen && isRpView ? <div className="story-rp-color-overlay" onClick={() => setRpColorOpen(false)}>
+        <section className="story-rp-color-panel" role="dialog" aria-modal="true" aria-label="角色气泡配色" onClick={e=>e.stopPropagation()}>
+          <header><strong>气泡配色</strong><button type="button" aria-label="关闭" onClick={()=>setRpColorOpen(false)}><XMarkIcon width={20}/></button></header>
+          <div className="story-rp-color-list">
+            {[...rpCharacters, {id:RP_USER_KEY,name:userIdentity?.name || "我",avatar:userIdentity?.avatarUrl}].map(c => <div className="story-rp-color-row" key={c.id}>
+              <div className="story-rp-color-person" style={rpColorStyle(colorFor(c.id))}>
+                <Avatar src={c.avatar || undefined} name={c.name} size="sm"/><strong>{c.name}</strong>
+                <span>对白预览</span>
+                <label className="story-rp-custom-color" title="自定义颜色"><input type="color" value={colorFor(c.id)} onChange={e=>updateRpColor(c.id,e.target.value)} aria-label={`${c.name} 自定义气泡色`}/></label>
+              </div>
+              <div className="story-rp-swatches">{[...RP_COLORS, RP_USER_COLOR].map(color=><button key={color} type="button" style={{backgroundColor:color}} aria-label={`${c.name} 颜色 ${color}`} aria-pressed={colorFor(c.id).toLowerCase()===color.toLowerCase()} onClick={()=>updateRpColor(c.id,color)}/>)}<button className="story-rp-reset-color" type="button" onClick={()=>updateRpColor(c.id)}>重置</button></div>
+            </div>)}
+          </div>
+          <footer><button type="button" onClick={()=>{setRpColorOpen(false);setCssModalOpen(true)}}>高级 CSS</button><button type="button" onClick={()=>setRpColorOpen(false)}>完成</button></footer>
+        </section>
+      </div> : null}
       {storySettings.floatingPhoneEnabled ? (
         <button className="story-floating-phone-ball" type="button" onClick={() => { setFloatingChatVersion((value) => value + 1); setFloatingPhoneOpen(true); }} aria-label="打开悬浮小手机"><MiniPhoneIcon size={18} /></button>
       ) : null}
