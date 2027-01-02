@@ -4,6 +4,7 @@ import { hydrateKvDb, kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { resolveNewStorySettings } from "./story-settings-templates";
 
 export type StoryUiPrefs = {
+  renderMode?: "novel" | "rp";
   hideBubble?: boolean;
   hideAvatar?: boolean;
   hideTimestamp?: boolean;
