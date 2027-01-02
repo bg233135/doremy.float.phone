@@ -1086,14 +1086,42 @@ export function loadStoryProjectionEntries(
   if (!sessions.length) return [];
   const messages = sessions.flatMap((session) => loadStoryMessages(session.id))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const projections: StoryProjectionEntry[] = [];
+    const projections: StoryProjectionEntry[] = [];
+
+  const recentIds = new Set(
+    options?.memoryTarget === "long_term" || options?.memoryTarget === "core"
+      ? []
+      : messages.filter(message => message.role === "assistant").slice(-2).map(message => message.id)
+  );
+
+  const sessionById = new Map(sessions.map(session => [session.id, session]));
 
   for (let i = 0; i < messages.length; i++) {
     const current = messages[i];
     if (current.role !== "assistant") continue;
     if (options?.afterTimestamp && current.createdAt <= options.afterTimestamp) continue;
 
-    const summaryText = compactProjectionText(current.storySummary || current.renderedContent || current.rawContent || "", 500);
+    let summaryText = compactProjectionText(current.storySummary || current.renderedContent || current.rawContent || "", 500);
+
+    if (recentIds.has(current.id)) {
+      const session = sessionById.get(current.sessionId);
+      const excluded = new Set([
+        "think", "thinking", "story_theater", "summary",
+        ...(session?.contextExcludedTags || "").split(",").map(tag => tag.trim().toLowerCase()).filter(Boolean),
+      ]);
+
+      const tags = [...excluded].map(tag => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      const blocks = new RegExp("<(" + tags + ")(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1\\s*>", "gi");
+
+      const narrative = (current.renderedContent || current.rawContent || "")
+        .replace(blocks, "")
+        .replace(/<!--RHR-FOLD:([^>]+)-->([\s\S]*?)<!--\/RHR-FOLD-->/gi,
+          (_match, tag: string, body: string) => excluded.has(tag.trim().toLowerCase()) ? "" : body);
+
+      const detail = compactProjectionText(narrative, 3000);
+      if (detail) summaryText = detail;
+    }
+
     if (!summaryText) continue;
 
     const ts = formatChatTimestamp(current.createdAt);
