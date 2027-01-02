@@ -871,7 +871,7 @@ export async function generateGroupChatCompletion(
     const chars = loadCharacters();
     const participantIds = session.participantIds || [];
 
-    const MAX_TOOL_ROUNDS = 5;
+    const MAX_TOOL_ROUNDS = 3;
     const meta = { characterName: `群聊:${session.groupName || "群聊"}` };
     let finalRawOutput = "";
     // 线上思维链标签解析：预设开启时从正文提取 <tag> 思维链（覆盖原生），并剥离标签后再做后续解析
@@ -901,8 +901,14 @@ export async function generateGroupChatCompletion(
         }
         return llmMessages.length;
     };
-
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+        const finalReplyOnly = round === MAX_TOOL_ROUNDS;
+        if (finalReplyOnly) {
+            llmMessages.push({
+                role: "system",
+                content: "本轮工具调用已结束。请根据已有记忆和查询结果直接回复用户，不再获取工具指令或执行工具。保持群聊角色发言格式，不知道的事情如实说明。",
+            });
+        }
         let filteredOutput: string;
         try {
             if (isSessionStreamingEnabled(session, true)) {
@@ -947,7 +953,13 @@ export async function generateGroupChatCompletion(
         }
         // 剔除预设配置的文本片段（<思考结束> 等残留标签），不进入消息/提示词
         filteredOutput = stripPresetTexts(filteredOutput, preset);
-
+        if (finalReplyOnly) {
+            finalRawOutput = stripToolTags(filteredOutput);
+            if (!finalRawOutput.trim()) {
+                throw new ChatEngineError("工具调用已结束，但模型未返回正文，请重试。");
+            }
+            break;
+        }
         const toolFetches = parseToolFetches(filteredOutput);
         const { toolCalls } = parseToolCalls(filteredOutput);
         const assistantForToolContext = stripStateAndInnerForPrompt(filteredOutput);
@@ -1078,46 +1090,7 @@ export async function generateGroupChatCompletion(
                 break;
             }
 
-            if (round === MAX_TOOL_ROUNDS - 1) {
-                try {
-                    if (isSessionStreamingEnabled(session, true)) {
-                        let streamReasoning = "";
-                        const streamFinal = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, {
-                            appId: "group_chat",
-                            appTags,
-                            debugSessionId: session.id,
-                            signal: options?.signal,
-                        }, {
-                            onDelta: (text) => callbacks?.onStreamDelta?.(text),
-                            // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）
-                            // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
-                            onReasoningDelta: onlineThinkingEnabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
-                        });
-                        finalRawOutput = streamFinal.content;
-                    } else {
-                        finalRawOutput = await sendLLMRequest(config, preset, llmMessages, regexes, meta, {
-                            appId: "group_chat",
-                            appTags,
-                            debugSessionId: session.id,
-                            signal: options?.signal,
-                            // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
-                            onReasoning: onlineThinkingEnabled ? undefined : callbacks?.onReasoning,
-                        });
-                    }
-                    throwIfAborted(options?.signal);
-                    // 线上思维链标签解析：开启时从正文提取 <tag> 思维链并剥离标签
-                    if (onlineThinkingEnabled) {
-                        const tagThinking = extractThinkingTag(finalRawOutput, onlineThinkingTag);
-                        if (tagThinking) callbacks?.onReasoning?.(tagThinking);
-                        finalRawOutput = stripOnlineThinkingTag(finalRawOutput, onlineThinkingTag);
-                    }
-                    // 剔除预设配置的文本片段（<思考结束> 等残留标签）
-                    finalRawOutput = stripPresetTexts(finalRawOutput, preset);
-                } catch {
-                    throwIfAborted(options?.signal);
-                    /* use last output */
-                }
-            }
+            
         }
     }
     }
