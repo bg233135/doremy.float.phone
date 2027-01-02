@@ -1008,7 +1008,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isPhotoWallToolName(call.name)) return executePhotoWallTool(call, context);
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
-    if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
+    if (isLocalDataToolName(call.name)) return executeLocalDataTool(call, context);
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (call.name === "发送文件") return executeSendFileTool(call);
     if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
@@ -2113,54 +2113,126 @@ function stringArrayArg(args: Record<string, unknown>, key: string): string[] | 
     return items.length > 0 ? items : undefined;
 }
 
-async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
-    const capability = getInternalCapability(LOCAL_DATA_LIBRARY_CAPABILITY_ID);
+async function executeLocalDataTool(
+    call: ToolCall,
+    context?: ToolExecutionContext
+): Promise<ToolResult> {
+    const capability = getInternalCapability(
+        LOCAL_DATA_LIBRARY_CAPABILITY_ID
+    );
+
     if (!capability || !capability.enabled || capability.mode === "off") {
         return {
             name: call.name,
             success: false,
             error: "本地资料库能力未启用",
-            userNotice: "本地资料库能力未启用",
         };
     }
 
+    const shoppingPath =
+        "/apps/kv/ai_phone_shopping_state_v1.json";
+
+    const path =
+        optionalStringArg(call.args, "path")?.trim() || "/";
+
+    const isDirectory = [
+        "/",
+        "/apps",
+        "/apps/kv",
+    ].includes(path);
+
+    const denied = (): ToolResult => ({
+        name: call.name,
+        success: false,
+        error: "该资料不在当前角色的授权范围内，请使用对应的原生工具。",
+    });
+
     try {
+        if (
+            call.name === "列出资料目录" &&
+            isDirectory
+        ) {
+            return {
+                name: call.name,
+                success: true,
+                data: stringifyLocalDataResult({
+                    entries: [{
+                        name: "用户购物订单",
+                        path: shoppingPath,
+                        kind: "file",
+                    }],
+                }),
+            };
+        }
+
+        if (
+            path !== shoppingPath &&
+            !(isDirectory && call.name === "搜索资料记录")
+        ) {
+            return denied();
+        }
+
+        const { loadShoppingState } =
+            await import("./shopping-storage");
+
+        const orders = loadShoppingState().orders
+            .filter(order =>
+                !order.payerCharacterId ||
+                order.payerCharacterId === context?.characterId
+            )
+            .map(order => ({
+                id: order.id,
+                status: order.statusLabel,
+                time: order.timeLabel,
+                total: order.totalLabel,
+                merchant: order.merchantLabel,
+                items: order.items.map(item => ({
+                    title: item.title,
+                    price: item.priceLabel,
+                    quantity: item.quantityLabel,
+                })),
+            }));
+
+        const query =
+            optionalStringArg(call.args, "query")
+                ?.trim().toLowerCase() || "";
+
+        const records = query
+            ? orders.filter(order =>
+                JSON.stringify(order)
+                    .toLowerCase().includes(query)
+            )
+            : orders;
+
+        const limit = Math.max(
+            1,
+            Math.min(30, Math.floor(Number(call.args.limit) || 20))
+        );
+
+        const offset = Math.max(
+            0,
+            Math.floor(Number(call.args.offset) || 0)
+        );
+
         let data: unknown;
-        if (call.name === "列出资料目录") {
-            data = await listLocalDataDirectory({
-                path: optionalStringArg(call.args, "path"),
-                limit: Number(call.args.limit),
-                offset: Number(call.args.offset),
-            });
-        } else if (call.name === "读取资料文件") {
-            data = await readLocalDataFile({
-                path: requiredStringArg(call.args, "path"),
-                limit: Number(call.args.limit),
-                offset: Number(call.args.offset),
-                fields: stringArrayArg(call.args, "fields"),
-                select: stringArrayArg(call.args, "select"),
-            });
-        } else if (call.name === "查看资料字段") {
-            data = await inspectLocalDataFields({
-                path: requiredStringArg(call.args, "path"),
-                sample: Number(call.args.sample),
-            });
-        } else if (call.name === "搜索资料记录") {
-            data = await searchLocalDataRecords({
-                path: optionalStringArg(call.args, "path"),
-                query: typeof call.args.query === "string" ? call.args.query : "",
-                limit: Number(call.args.limit),
-                offset: Number(call.args.offset),
-                fields: stringArrayArg(call.args, "fields"),
-                select: stringArrayArg(call.args, "select"),
-            });
+
+        if (call.name === "查看资料字段") {
+            data = {
+                fields: [
+                    "id", "status", "time",
+                    "total", "merchant", "items",
+                ],
+            };
+        } else if (call.name === "读取单条资料记录") {
+            data = records.find(
+                order => order.id === call.args.key
+            ) || null;
         } else {
-            data = await readLocalDataRecord({
-                path: requiredStringArg(call.args, "path"),
-                key: requiredStringArg(call.args, "key"),
-                fields: stringArrayArg(call.args, "fields"),
-                select: stringArrayArg(call.args, "select"),
-            });
+            data = {
+                path: shoppingPath,
+                records: records.slice(offset, offset + limit),
+                total: records.length,
+            };
         }
 
         return {
@@ -2170,16 +2242,15 @@ async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
             userNotice: `${call.name}完成`,
         };
     } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
         return {
             name: call.name,
             success: false,
-            error: message,
-            userNotice: `${call.name}失败：${message}`,
+            error: err instanceof Error
+                ? err.message
+                : String(err),
         };
     }
 }
-
 function objectStringMapArg(value: unknown, fieldName: string): Record<string, string> | undefined {
     if (value === undefined || value === null) return undefined;
     if (typeof value !== "object" || Array.isArray(value)) throw new Error(`${fieldName} 必须是对象`);
