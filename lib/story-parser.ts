@@ -2,7 +2,7 @@ import type { RegexConfig } from "./settings-types";
 import { applyAllOutputRegex, applyAllReasoningRegex } from "./llm-prompt-assembler";
 import type { MacroEngine } from "./macro-engine";
 
-export const STORY_PARSER_VERSION = 9;
+export const STORY_PARSER_VERSION = 10;
 
 export type ParsedStoryResponse = {
   rawText: string;
@@ -12,7 +12,9 @@ export type ParsedStoryResponse = {
 
 /** 模型漏写摘要标签时的兜底：把本轮正文压缩成短摘要，避免剧情事件完全丢失。 */
 export function deriveStorySummaryFallback(renderedText: string, maxLen = 260): string {
-  const plain = renderedText
+    const plain = renderedText
+    .replace(/<story_options(?:\s[^>]*)?>[\s\S]*?<\/story_options\s*>/gi, " ")
+    .replace(/<!--RHR-FOLD:story_options-->[\s\S]*?<!--\/RHR-FOLD-->/gi, " ")
     .replace(/<!--\/?RHR-FOLD:[^>]*-->/g, " ")
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
@@ -45,8 +47,9 @@ function applyFoldTags(text: string, foldTags?: string): string {
   // 这两类输出也始终保留为可展开的折叠块。
   const tags = Array.from(new Set([
     ...(foldTags || "").split(",").map(t => t.trim()).filter(Boolean),
-    "story_status",
+    "story_status",   
     "story_theater",
+    "story_options",
   ]));
   if (tags.length === 0) return text;
 
@@ -85,8 +88,8 @@ export function parseStoryResponse(
   // 若在此被剥掉，摘要就提取不到了（recent_story/记忆会断）。
   const effectiveSummaryTag = (options?.summaryTag?.trim() || "summary").toLowerCase();
   let textForSummary = trimmed;
-  if (options?.foldTags) {
-    for (const tag of options.foldTags.split(",").map(t => t.trim()).filter(Boolean)) {
+    {
+    for (const tag of Array.from(new Set([...(options?.foldTags || "").split(",").map(t => t.trim()).filter(Boolean), "story_options"]))) {
       if (tag.toLowerCase() === effectiveSummaryTag) continue;
       const escaped = escapeTagName(tag);
       textForSummary = textForSummary.replace(new RegExp(`<${escaped}>[\\s\\S]*?</${escaped}>`, "gi"), "");
@@ -98,8 +101,8 @@ export function parseStoryResponse(
   // so that <content>/<summary> mentioned inside thinking aren't matched by regex rules
   let textForRegex = trimmed;
   const foldPlaceholders: { placeholder: string; original: string }[] = [];
-  if (options?.foldTags) {
-    for (const tag of options.foldTags.split(",").map(t => t.trim()).filter(Boolean)) {
+    {
+    for (const tag of Array.from(new Set([...(options?.foldTags || "").split(",").map(t => t.trim()).filter(Boolean), "story_options"]))) {
       const escaped = escapeTagName(tag);
       const rx = new RegExp(`<${escaped}>[\\s\\S]*?</${escaped}>`, "gi");
       textForRegex = textForRegex.replace(rx, (match) => {
