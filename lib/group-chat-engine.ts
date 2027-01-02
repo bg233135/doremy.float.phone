@@ -358,8 +358,18 @@ async function buildGroupChatPromptMessages(
                 retrieveCoreMemoriesForPrompt(charId, memConfig),
                 retrieveMemoriesForPrompt(charId, wbActivationContext, memConfig),
             ]);
-            coreMemories = formatCoreMemories(coreResults);
+                        coreMemories = formatCoreMemories(coreResults);
             longTermMemories = formatLongTermMemories(results);
+
+            if (coreMemories.trim()) {
+                coreMemories =
+                    `【${character.name}的个人核心记忆：其他角色不得默认知情】\n${coreMemories}`;
+            }
+
+            if (longTermMemories.trim()) {
+                longTermMemories =
+                    `【${character.name}的个人长期记忆：其他角色不得默认知情】\n${longTermMemories}`;
+            }
         } catch { /* ignore */ }
         return {
             character,
@@ -496,6 +506,24 @@ async function buildGroupChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+        if (activeAppTags.includes("group_chat")) {
+        llmMessages.push({
+            role: "system",
+            content: [
+                "【多人演绎：角色独立认知规则】",
+                "每个角色拥有独立的记忆、认知、情绪和判断。",
+                "模型能够读取全部角色资料，不代表角色本人知道全部信息。",
+                "标注知情范围的事件只能由对应角色直接回忆和引用。",
+                "其他角色的私人经历、私聊、内心活动和个人记忆不得自动共享。",
+                "角色只能通过亲身经历、现场观察、明确告知或合理的信息传播获得新知识。",
+                "允许角色产生误解、猜测和信息差，但不得把猜测直接当作事实。",
+                "旁白可以描述场景，但旁白掌握的信息不自动成为角色的知识。",
+                "不得为了推进剧情而擅自补造角色已经知情的经历。",
+                "共同经历的公开事件可以由实际知情角色自然引用。",
+                "以上规则同时适用于线上群聊和多人线下剧情。",
+            ].join("\n"),
+        });
+    }
     if (promptProfile?.output === "plain_text") {
         llmMessages.push({
             role: "system",
